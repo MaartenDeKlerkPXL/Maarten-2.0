@@ -44,6 +44,15 @@ export function pushupPlan(settings: Settings, logs: PushupLog[], today: string)
   return { target, weekIndex: weeks.length, weeks, weeksToGoal, byDay };
 }
 
+/** Push-ups uit trainingen, in dezelfde vorm als losse invoer. Afgeleid, dus een aangepaste set telt vanzelf goed mee. */
+export function trainingPushups(workouts: Workout[], sets: WorkoutSet[], exercises: Exercise[]): PushupLog[] {
+  const counts = new Set(exercises.filter((e) => e.counts_as_pushups).map((e) => e.id));
+  const date = new Map(workouts.map((w) => [w.id, w.workout_date]));
+  return sets
+    .filter((s) => counts.has(s.exercise_id) && s.reps && date.has(s.workout_id))
+    .map((s) => ({ id: s.id, log_date: date.get(s.workout_id)!, reps: s.reps!, created_at: s.created_at }));
+}
+
 export function targetOn(plan: PushupPlan, date: string): number {
   const ws = iso(weekStart(parseIso(date)));
   return plan.weeks.find((w) => w.start === ws)?.target ?? plan.target;
@@ -411,6 +420,9 @@ export const isDone = (o: Occurrence, done: Workout[]) =>
 export function nextTraining(plan: TrainingPlan, done: Workout[], today: string): Occurrence | null {
   return occurrences(plan, addIsoDays(today, -7), addIsoDays(today, 60)).find((o) => !o.skipped && o.lastDay >= today && !isDone(o, done)) ?? null;
 }
+
+/** De training die een thuistraining van vandaag vervangt: die van vandaag, of een gemiste die nog in te halen is. */
+export const replacedByHome = (next: Occurrence | null, today: string) => (next && next.date <= today ? next : null);
 
 export interface TemplateItem {
   row: TemplateExercise;

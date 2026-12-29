@@ -72,7 +72,7 @@ function WeightPanel({ step, advice, onSave }: { step: Step; advice: Suggestion;
   return (
     <div>
       <Stepper
-        big value={text} decimals step={Number(ex.increment_kg) || 2.5} suffix={ex.kind === "assist" ? "kg hulp" : "kg"} label={`Gewicht ${ex.name}`}
+        big value={text} decimals step={Number(ex.increment_kg) || 2.5} suffix={ex.kind === "assist" ? "kg hulp" : /rugzak/i.test(ex.name) ? "kg in je rugzak" : "kg"} label={`Gewicht ${ex.name}`}
         stepper={ex.weight_steps?.length ? (cur, dir) => stepWeight(ex, cur, dir) : undefined} onChange={change}
       />
       {own ? (

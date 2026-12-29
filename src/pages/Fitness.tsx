@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronRight, Dumbbell, Settings2, Trophy } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Dumbbell, House, Settings2, Trophy } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt } from "../lib/dates";
@@ -176,7 +176,7 @@ export default function Fitness() {
     return n;
   }, [exercises, sessions, today]);
 
-  const cardio = exercises.filter((e) => e.grp === "warmup");
+  const cardio = exercises.filter((e) => e.grp === "warmup" && (e.place !== "thuis" || sessions.get(e.id)?.length));
   const cardioWithData = cardio.filter((e) => (sessions.get(e.id)?.length ?? 0) > 0);
   const cardioEx = cardio.find((e) => e.id === cardioId) ?? cardioWithData.sort((a, b) => (sessions.get(b.id)!.length - sessions.get(a.id)!.length))[0] ?? cardio[0];
   const cardioSessions = cardioEx ? sessions.get(cardioEx.id) ?? [] : [];
@@ -185,7 +185,7 @@ export default function Fitness() {
 
   return (
     <div>
-      <PageHeader title="Fitness" subtitle={`${last30} trainingen in de laatste 30 dagen`} />
+      <PageHeader title="Fitness" subtitle={`${last30} ${last30 === 1 ? "training" : "trainingen"} in de laatste 30 dagen`} />
       <NextTrainingCard />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -283,7 +283,9 @@ export default function Fitness() {
                   <div className="min-w-0 flex-1">
                     <p className="font-medium first-letter:uppercase">{fmt(w.workout_date, "EEEE d MMMM")}</p>
                     <p className="text-xs text-muted">
+                      {w.kind === "thuis" && <House className="mr-1 inline size-3 -translate-y-px" aria-label="Thuis" />}
                       {w.template_id && `${templates.find((t) => t.id === w.template_id)?.name ?? "Training"} · `}
+                      {!w.template_id && w.kind === "thuis" && "Thuistraining · "}
                       {exCount} {exCount === 1 ? "oefening" : "oefeningen"} · {ws.length} {ws.length === 1 ? "set" : "sets"}{volume ? ` · ${Math.round(volume).toLocaleString("nl-NL")} kg volume` : ""}
                     </p>
                   </div>

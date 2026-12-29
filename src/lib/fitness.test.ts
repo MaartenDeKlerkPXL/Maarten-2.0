@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  advise, describeTarget, isDone, metricOf, nextTraining, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
-  suggestNext, sessionsFor, templateItems, trainingWeekStreak, workoutSteps, type TrainingPlan,
+  advise, describeTarget, isDone, metricOf, nextTraining, plansFromTemplate, replacedByHome, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
+  suggestNext, sessionsFor, templateItems, trainingPushups, trainingWeekStreak, workoutSteps, type TrainingPlan,
 } from "./fitness";
 import type { Exercise, Settings, TemplateExercise, Workout, WorkoutExercise, WorkoutSet, WorkoutTemplate } from "./types";
 
 // Verzonnen schema en datums (7 januari 2030 is een maandag).
 const exercise = (o: Partial<Exercise>): Exercise => ({
-  id: "press", name: "Press", kind: "weight", grp: "kracht", increment_kg: 2.5, weight_steps: null, instructions: null, sort: 1, active: true, ...o,
+  id: "press", name: "Press", kind: "weight", grp: "kracht", increment_kg: 2.5, weight_steps: null, instructions: null, place: null, counts_as_pushups: false, sort: 1, active: true, ...o,
 });
 const template = (id: string, o: Partial<WorkoutTemplate> = {}): WorkoutTemplate => ({
   id, name: id, place: "sportschool", warmup_minutes: 10, warmup_note: null, sort: 1, active: true, ...o,
@@ -216,5 +216,36 @@ describe("gewichtsadvies", () => {
     const plans = [planned({ id: "b", exercise_id: "curl", sort: 2 }), planned({ id: "a", sort: 1 })];
     const steps = workoutSteps(plans, [stack, exercise({ id: "curl" })], [set({ workout_id: "w", reps: 8 })], "w");
     expect(steps.map((s) => [s.plan.id, s.done.length, s.complete])).toEqual([["a", 1, false], ["b", 0, false]]);
+  });
+});
+
+describe("thuistraining", () => {
+  // maandag X (inhalen kan dinsdag), vrijdag Y (inhalen kan zaterdag)
+  const nextOn = (today: string, done: Workout[] = []) => nextTraining(plan, done, today);
+  const home = (date: string, o: Partial<Workout> = {}) => workout(date, { kind: "thuis", template_id: "H", ...o });
+
+  it("vervangt de training van vandaag of een gemiste, niet een latere", () => {
+    expect(replacedByHome(nextOn("2030-01-07"), "2030-01-07")?.original).toBe("2030-01-07");
+    expect(replacedByHome(nextOn("2030-01-08"), "2030-01-08")?.original).toBe("2030-01-07");
+    expect(replacedByHome(nextOn("2030-01-09"), "2030-01-09")).toBeNull();
+    expect(replacedByHome(null, "2030-01-09")).toBeNull();
+  });
+  it("telt als gedaan voor de vervangen training", () => {
+    expect(nextOn("2030-01-08", [home("2030-01-08", { plan_date: "2030-01-07" })])?.original).toBe("2030-01-11");
+  });
+  it("een extra thuistraining laat de volgende training staan", () => {
+    expect(nextOn("2030-01-09", [workout("2030-01-07"), home("2030-01-09")])?.original).toBe("2030-01-11");
+  });
+  it("push-ups uit een training tellen mee voor het dagdoel, andere oefeningen niet", () => {
+    const ex = [exercise({ id: "push", kind: "reps", counts_as_pushups: true }), exercise({ id: "squat" })];
+    const sets = [set({ id: "a", exercise_id: "push", workout_id: "2030-01-07", reps: 12 }), set({ id: "b", exercise_id: "push", workout_id: "2030-01-07", reps: 9 }), set({ id: "c", exercise_id: "squat", workout_id: "2030-01-07", reps: 10 }), set({ id: "d", exercise_id: "push", workout_id: "weg", reps: 50 })];
+    const logs = trainingPushups([home("2030-01-07")], sets, ex);
+    expect(logs.map((l) => [l.log_date, l.reps])).toEqual([["2030-01-07", 12], ["2030-01-07", 9]]);
+    const settings = { pushup_start_date: "2030-01-07", pushup_start_target: 20, pushup_step: 5, pushup_goal: 100 } as Settings;
+    expect(pushupPlan(settings, logs, "2030-01-07").byDay.get("2030-01-07")).toBe(21);
+  });
+  it("zet geen vast aantal klaar bij zoveel als netjes lukt", () => {
+    const items = templateItems({ ...plan, templateExercises: [row({ template_id: "H", exercise_id: "push", target_low: null, target_high: null })] }, [exercise({ id: "push", kind: "reps" })], "H", "2030-01-07");
+    expect(plansFromTemplate(items, "w", "", () => "p")[0]).toMatchObject({ target_low: null, target_high: null });
   });
 });

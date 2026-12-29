@@ -136,6 +136,10 @@ export interface Exercise {
   weight_steps: number[] | null;
   /** korte uitleg van de uitvoering */
   instructions: string | null;
+  /** waar deze (warming-up)oefening kan; null = overal */
+  place: "sportschool" | "thuis" | null;
+  /** herhalingen tellen mee voor het pushup-dagdoel */
+  counts_as_pushups: boolean;
   sort: number;
   active: boolean;
 }

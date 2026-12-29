@@ -37,6 +37,7 @@ Routing is hash-based (`src/lib/router.ts`); `App.tsx` herkent `/fitness/trainin
     - `time`: seconden (bv. planken)
     - `cardio`: tijd + afstand en/of niveau (fiets, loopband, hardlopen, stairs)
   - `grp`: `warmup` (cardio-keuze bovenaan een training), `kracht`, `core`, `thuis` (zonder apparaten) en `cardio` (losse cardio: buiten of roeien).
+  - `place`: waar een warming-up kan (`sportschool`, `thuis`, leeg = overal). `counts_as_pushups`: herhalingen tellen mee voor het pushup-dagdoel.
   - `weight_steps`: vaste gewichten op de machine. Is die gezet, dan springen de −/+ knoppen en de suggesties naar het vorige/volgende gewicht in deze reeks. Is hij `null`, dan gaat het met `increment_kg` omhoog/omlaag.
 - **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`, `kind`, `template_id`, `plan_date`). `plan_date` is de dag volgens het weekschema waar de training bij hoort, ook als je hem eerder of later doet.
 - **`workout_sets`**: `workout_id`, `exercise_id`, `set_no`, `weight_kg`, `reps`, `seconds`, `distance_km`, `level`. Alleen de velden die bij het `kind` horen zijn gevuld; lege invoer wordt `null` (nooit 0, zie `parseNum`).
@@ -44,7 +45,7 @@ Routing is hash-based (`src/lib/router.ts`); `App.tsx` herkent `/fitness/trainin
 - **`pushup_logs`**: losse invoer per dag (`log_date`, `reps`; negatief = correctie). Het dagtotaal is de som.
 - **`settings`** (pushups): `pushup_start_date`, `pushup_start_target`, `pushup_step`, `pushup_goal`, `pushup_current_target`.
 
-Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `auth.users`). De lijst zelf staat op één plek: `fitness_defaults()` in `…_training_plan.sql`.
+Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `auth.users`). De lijst zelf staat in `fitness_defaults()` (`…_training_plan.sql`), met een aanvulling in `fitness_home_defaults()` (`…_home_training.sql`).
 
 ### Trainingsplan
 
@@ -77,6 +78,8 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
    - **Later doen** zet de oefening achteraan, **Vervangen** wisselt hem voor vandaag, **Vandaag niet doen** haalt hem weg. Het sjabloon blijft gelijk.
    - De uitleg klap je dicht als je hem kent; dat onthoudt het toestel.
 4. **Klaar** zet `finished_at`, en vinkt de gewoonte **Sporten** af als er minstens één kracht-, core- of thuisoefening gelogd is (`strengthWorkouts`; de gewoonte waarvan de naam `sport` bevat).
+
+**Thuistraining**: de knop op de kaart start het eerste actieve sjabloon met plek `thuis`. Hij vervangt de training van vandaag, of een gemiste die nog in te halen is (`replacedByHome`), door diens `plan_date` over te nemen; anders is het een extra training naast het schema. Is een sportschooltraining al gestart maar nog zonder oefening, dan zet **Toch thuis trainen** dezelfde training om. In de lijst herkenbaar aan `kind = 'thuis'`.
 
 **Rusttimer**: bewaart de eindtijd op het toestel en klopt dus na het herladen. Een vergrendelde iPhone laat geen geluid of trilling toe; daarom blijft het scherm tijdens de training aan.
 
@@ -111,6 +114,7 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 - Start op `pushup_start_target` per dag (vanaf `pushup_start_date`), doel `pushup_goal` (100).
 - Per afgelopen week (ma–zo): haal je het dagdoel op **≥ 5 van de 7 dagen** (naar rato in een eerste, onvolledige week), dan gaat het doel volgende week met `pushup_step` omhoog, tot het einddoel.
 - De kaart laat het dagdoel, de voortgang, snelle knoppen (+5/+10/+15/+20, eigen aantal, ongedaan maken) en een grafiek zien. Schema aanpassen via het tandwiel op `#/fitness`.
+- Push-ups uit een training tellen mee (`trainingPushups`). Ze worden afgeleid uit `workout_sets` en niet nog eens in `pushup_logs` gezet; de servermelding rekent op dezelfde manier.
 - `usePushupPlan()` schrijft het actuele dagdoel terug naar `settings.pushup_current_target`, zodat de servermelding het juiste doel kent.
 
 ## Meldingen

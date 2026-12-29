@@ -2,15 +2,15 @@ import { useMemo } from "react";
 import { CalendarClock, CalendarDays, Dumbbell, House, Play } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
-import { fmt, relativeDay } from "../lib/dates";
-import { describeTarget, nextTraining, plansFromTemplate, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
+import { addIsoDays, fmt, relativeDay } from "../lib/dates";
+import { describeTarget, nextTraining, plansFromTemplate, replacedByHome, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
 import { navigate } from "../lib/router";
 import type { WorkoutTemplate } from "../lib/types";
 
 /** De eerstvolgende training volgens het weekschema, plus de training die vandaag al loopt. */
 export function useNextTraining() {
   const data = useData();
-  const { workouts, sets, exercises, createWorkout } = data;
+  const { workouts, sets, exercises, workoutExercises, createWorkout, updateWorkout, saveWorkoutExercise, deleteWorkoutExercise } = data;
   const today = useToday();
   const { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings } = data;
   const next = useMemo(
@@ -28,7 +28,28 @@ export function useNextTraining() {
     createWorkout(today, { id, ...extra, kind: o?.template.place === "thuis" ? "thuis" : "kracht" }, plansFromTemplate(items, id, new Date().toISOString(), () => crypto.randomUUID()));
     navigate(`/fitness/training/${id}`);
   };
-  return { next, running, start };
+
+  const homeTemplate = [...templates].sort((a, b) => a.sort - b.sort).find((t) => t.active && t.place === "thuis");
+  const replaces = replacedByHome(next, today);
+  /** Een lopende training mag nog naar thuis zolang er alleen een warming-up in zit. */
+  const canGoHome = !running || (running.kind !== "thuis" && !strengthWorkouts([running], sets, exercises).length);
+
+  /** Begin de thuistraining, in plaats van de training van vandaag of een gemiste training. */
+  const startHome = () => {
+    if (running && !canGoHome) return navigate(`/fitness/training/${running.id}`);
+    const id = running?.id ?? crypto.randomUUID();
+    const plan_date = running?.plan_date ?? replaces?.original ?? null;
+    const fields = { kind: "thuis" as const, template_id: homeTemplate?.id ?? null, plan_date };
+    const items = homeTemplate ? templateItems(data, exercises, homeTemplate.id, plan_date ?? today) : [];
+    const plans = plansFromTemplate(items, id, new Date().toISOString(), () => crypto.randomUUID());
+    if (running) {
+      workoutExercises.filter((p) => p.workout_id === id).forEach((p) => deleteWorkoutExercise(p.id));
+      updateWorkout(id, fields);
+      plans.forEach(saveWorkoutExercise);
+    } else createWorkout(today, { id, ...fields }, plans);
+    navigate(`/fitness/training/${id}`);
+  };
+  return { next, running, start, startHome, canGoHome, replaces };
 }
 
 export const warmupText = (t: WorkoutTemplate) => (t.warmup_minutes ? `${t.warmup_minutes} min ${t.warmup_note ?? "warming-up"}` : null);
@@ -67,7 +88,7 @@ export function NextTrainingCard() {
   const data = useData();
   const { exercises, templates } = data;
   const today = useToday();
-  const { next, running, start } = useNextTraining();
+  const { next, running, start, startHome, canGoHome, replaces } = useNextTraining();
   const active = running && templates.find((t) => t.id === running.template_id);
   const template = running ? active : next?.template;
   const date = running ? running.plan_date ?? running.workout_date : next?.original;
@@ -82,7 +103,7 @@ export function NextTrainingCard() {
           <p className="mt-1 font-display text-2xl font-bold tracking-tight">{running ? active?.name ?? "Losse training" : next?.template.name ?? "Niets gepland"}</p>
           {!running && next && (
             <p className="mt-0.5 text-sm text-muted first-letter:uppercase">
-              {next.date <= today ? relativeDay(next.date, today) : `${relativeDay(next.date, today)} · ${fmt(next.date, "EEEE d MMMM")}`}
+              {next.date <= today ? relativeDay(next.date, today) : next.date === addIsoDays(today, 1) ? `Morgen · ${fmt(next.date, "EEEE d MMMM")}` : fmt(next.date, "EEEE d MMMM")}
             </p>
           )}
         </div>
@@ -106,8 +127,19 @@ export function NextTrainingCard() {
           <CalendarDays className="size-4" /> Schema
         </button>
       </div>
+      {canGoHome && !(next === replaces && next?.template.place === "thuis") && (
+        <button onClick={startHome} className="btn btn-ghost mt-2 h-auto w-full py-3">
+          <House className="size-4 shrink-0" />
+          <span className="text-left leading-tight">
+            Thuistraining
+            <span className="block text-xs font-normal text-muted">
+              {running ? "Toch thuis trainen" : replaces ? `In plaats van ${replaces.template.name}` : "Extra, naast je schema"}
+            </span>
+          </span>
+        </button>
+      )}
       {!running && next && (
-        <button onClick={() => start(null)} className="mt-3 w-full text-center text-xs font-medium text-muted hover:text-text">Of begin een losse training</button>
+        <button onClick={() => start(null)} className="mt-1 min-h-11 w-full text-center text-xs font-medium text-muted hover:text-text">Of begin een losse training</button>
       )}
     </section>
   );

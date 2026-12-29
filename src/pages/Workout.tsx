@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, CloudOff, Flag, Trash2 } from "lucide-react";
+import { ChevronLeft, CloudOff, Flag, House, Trash2 } from "lucide-react";
 import { useData } from "../lib/store";
 import { navigate } from "../lib/router";
 import { fmt, todayIso } from "../lib/dates";
@@ -9,6 +9,7 @@ import type { WorkoutExercise } from "../lib/types";
 import { useToast } from "../components/Toast";
 import { GuidedSteps } from "../components/GuidedWorkout";
 import { RestBar, useRest, useWakeLock } from "../components/RestTimer";
+import { PlaceBadge, useNextTraining } from "../components/TrainingPlan";
 import { WarmupBlock } from "../components/WarmupBlock";
 
 /** Pas melden als iets echt blijft hangen, niet bij elke set even. */
@@ -29,6 +30,7 @@ export default function WorkoutPage({ id }: { id: string }) {
   const workout = workouts.find((w) => w.id === id);
   const { rest, start, extend, stop } = useRest(id);
   const stuck = useStuck(waiting);
+  const { running, canGoHome, startHome } = useNextTraining();
   const isToday = workout?.workout_date === todayIso();
   useWakeLock(!!workout && isToday && !workout.finished_at);
 
@@ -63,7 +65,9 @@ export default function WorkoutPage({ id }: { id: string }) {
   const count = sets.filter((s) => s.workout_id === workout.id).length;
   const complete = steps.filter((s) => s.complete).length;
   const current = steps.findIndex((s) => !s.complete) + 1;
-  const warmups = exercises.filter((e) => e.active && e.grp === "warmup");
+  const place = workout.kind === "thuis" ? "thuis" : "sportschool";
+  // wat al gelogd is blijft zichtbaar, ook als het op deze plek niet kan
+  const warmups = exercises.filter((e) => e.grp === "warmup" && ((e.active && (!e.place || e.place === place)) || sets.some((s) => s.workout_id === id && s.exercise_id === e.id)));
 
   const finish = () => {
     if (!count) return toast.show("Vink eerst iets af, dan kun je de training afronden.", "error");
@@ -105,6 +109,7 @@ export default function WorkoutPage({ id }: { id: string }) {
           <Trash2 className="size-4" />
         </button>
       </header>
+      {workout.kind === "thuis" && <div className="mb-4"><PlaceBadge place="thuis" /></div>}
       {steps.length > 0 && (
         <div className="mb-5 flex gap-1" role="progressbar" aria-label="Voortgang" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={complete}>
           {steps.map((s) => <span key={s.plan.id} className={`h-1.5 flex-1 rounded-full transition ${s.complete ? "bg-success" : s.done.length ? "bg-accent" : "bg-surface-3"}`} />)}
@@ -113,7 +118,10 @@ export default function WorkoutPage({ id }: { id: string }) {
 
       <div className="space-y-3">
         {warmups.length > 0 && <WarmupBlock workout={workout} options={warmups} minutes={template?.warmup_minutes || undefined} note={template?.warmup_note} />}
-        <GuidedSteps workout={workout} steps={steps} onRest={start} />
+        {running?.id === workout.id && canGoHome && (
+          <button onClick={startHome} className="btn btn-ghost min-h-11 w-full text-muted"><House className="size-4" /> Toch thuis trainen</button>
+        )}
+        <GuidedSteps key={workout.kind} workout={workout} steps={steps} onRest={start} />
       </div>
 
       <button onClick={finish} className="btn btn-primary mt-6 w-full py-3.5 text-[15px]">

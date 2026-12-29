@@ -3,7 +3,7 @@ import { Plus, TrendingUp, Undo2 } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday, haptic } from "../lib/hooks";
 import { addIsoDays, fmt } from "../lib/dates";
-import { pushupPlan, targetOn } from "../lib/fitness";
+import { pushupPlan, targetOn, trainingPushups } from "../lib/fitness";
 import { Ring } from "./ui";
 import { BarChart } from "./Charts";
 import { useToast } from "./Toast";
@@ -11,14 +11,15 @@ import { useToast } from "./Toast";
 const COLOR = "#F97316";
 
 export function usePushupPlan() {
-  const { settings, pushups, updateSettings } = useData();
+  const { settings, pushups, workouts, sets, exercises, updateSettings } = useData();
   const today = useToday();
-  const plan = useMemo(() => (settings ? pushupPlan(settings, pushups, today) : null), [settings, pushups, today]);
+  const fromTraining = useMemo(() => trainingPushups(workouts, sets, exercises), [workouts, sets, exercises]);
+  const plan = useMemo(() => (settings ? pushupPlan(settings, [...pushups, ...fromTraining], today) : null), [settings, pushups, fromTraining, today]);
   // server-meldingen gebruiken het actuele dagdoel
   useEffect(() => {
     if (plan && settings && plan.target !== settings.pushup_current_target) updateSettings({ pushup_current_target: plan.target });
   }, [plan, settings, updateSettings]);
-  return plan;
+  return plan && { ...plan, trainedToday: fromTraining.reduce((n, l) => n + (l.log_date === today ? l.reps : 0), 0) };
 }
 
 export function PushupCard({ withChart = false }: { withChart?: boolean }) {
@@ -58,6 +59,7 @@ export function PushupCard({ withChart = false }: { withChart?: boolean }) {
         <div className="min-w-0 flex-1">
           <h2 className="section-title">Pushups</h2>
           <p className="mt-1 font-semibold">{reached ? "Dagdoel gehaald 🔥" : `Nog ${target - done} te gaan`}</p>
+          {plan.trainedToday > 0 && <p className="mt-0.5 text-xs text-orange-200">Waarvan {plan.trainedToday} uit je training</p>}
           <p className="mt-0.5 flex items-center gap-1 text-xs text-muted">
             <TrendingUp className="size-3" />
             {target >= goal ? `Doel van ${goal} per dag bereikt!` : `Week ${plan.weekIndex} · nog ~${plan.weeksToGoal} weken tot ${goal}`}

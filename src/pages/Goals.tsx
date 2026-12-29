@@ -3,7 +3,8 @@ import { Droplets, Pencil, Plus, Trash2 } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt, weekStart, iso, parseIso } from "../lib/dates";
-import { bestDailyStreak, dailyStreak, logSet, waterByDay, waterStreak, weekCount, weeklyStreak } from "../lib/logic";
+import { bestDailyStreak, dailyStreak, logSet, waterByDay, waterStreak } from "../lib/logic";
+import { useWeeklyOf } from "../lib/useWeekly";
 import type { Habit } from "../lib/types";
 import { Field, PageHeader, Segmented, Toggle, WeekdayPicker } from "../components/ui";
 import { Sheet } from "../components/Sheet";
@@ -49,6 +50,7 @@ function HabitStats({ habit, onEdit }: { habit: Habit; onEdit: () => void }) {
   const { habitLogs } = useData();
   const today = useToday();
   const done = useMemo(() => logSet(habitLogs, habit.id), [habitLogs, habit.id]);
+  const weekly = useWeeklyOf()(habit);
   const last30 = Array.from({ length: 30 }, (_, i) => addIsoDays(today, -i)).filter((d) => done.has(d)).length;
   return (
     <div className="card card-pad">
@@ -59,7 +61,7 @@ function HabitStats({ habit, onEdit }: { habit: Habit; onEdit: () => void }) {
         <div className="min-w-0 flex-1">
           <p className="font-semibold">{habit.name}</p>
           <p className="text-xs text-muted">
-            {habit.frequency === "daily" ? "Elke dag" : `${habit.target_per_week}x per week`}
+            {habit.frequency === "daily" ? "Elke dag" : `${weekly.habit.target_per_week}x per week`}
             {habit.timer_minutes ? ` · ${habit.timer_minutes} min timer` : ""}
             {!habit.active && " · gepauzeerd"}
           </p>
@@ -77,8 +79,8 @@ function HabitStats({ habit, onEdit }: { habit: Habit; onEdit: () => void }) {
           </>
         ) : (
           <>
-            <Stat label="Deze week" value={`${weekCount(done, today)}/${habit.target_per_week}`} />
-            <Stat label="Weken op rij" value={`${weeklyStreak(done, habit.target_per_week, today)}🔥`} />
+            <Stat label="Deze week" value={`${weekly.count}/${weekly.habit.target_per_week}`} />
+            <Stat label="Weken op rij" value={`${weekly.streak}🔥`} />
             <Stat label="30 dagen" value={`${last30}x`} />
           </>
         )}

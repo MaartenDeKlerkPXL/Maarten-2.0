@@ -158,6 +158,22 @@ export interface Workout {
   plan_date: string | null;
 }
 
+export interface TrainingRule {
+  id: string;
+  sort: number;
+  text: string;
+  /** waar de app deze regel zelf laat zien */
+  shown_at: "na_missen" | "geen_zin" | null;
+  created_at: string;
+}
+
+/** Een week die je hebt vastgezet; week_start is een maandag. */
+export interface TrainingWeek {
+  id: string;
+  week_start: string;
+  created_at: string;
+}
+
 /** Klaargezette oefening in een training. Telt pas mee als er sets zijn afgevinkt (workout_sets). */
 export interface WorkoutExercise {
   id: string;

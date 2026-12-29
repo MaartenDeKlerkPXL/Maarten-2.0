@@ -3,8 +3,9 @@ import { ArrowRight, CalendarClock, ListTodo } from "lucide-react";
 import { useData } from "../lib/store";
 import { useMediaQuery, useToday } from "../lib/hooks";
 import { fmt, greeting, isoDow, parseIso } from "../lib/dates";
-import { groupTodos, logSet, waterByDay, weeklyStatus } from "../lib/logic";
+import { groupTodos, logSet, waterByDay } from "../lib/logic";
 import { navigate } from "../lib/router";
+import { useWeeklyOf } from "../lib/useWeekly";
 import { DailyHabitCard, WeeklyGoalCard } from "../components/HabitCards";
 import { WaterCard } from "../components/WaterCard";
 import { PushupCard } from "../components/PushupCard";
@@ -20,6 +21,7 @@ import { CountdownStrip } from "../components/Countdowns";
 
 function useDayScore(today: string) {
   const { habits, habitLogs, water, settings, todos } = useData();
+  const weeklyOf = useWeeklyOf();
   return useMemo(() => {
     let total = 0;
     let done = 0;
@@ -29,7 +31,7 @@ function useDayScore(today: string) {
         total++;
         if (set.has(today)) done++;
       } else {
-        const st = weeklyStatus(h, set, today);
+        const st = weeklyOf(h).status;
         if (st === "planned" || st === "backup" || st === "done-today") {
           total++;
           if (st === "done-today") done++;
@@ -45,7 +47,7 @@ function useDayScore(today: string) {
       }
     }
     return { total, done, pct: total ? done / total : 0 };
-  }, [habits, habitLogs, water, settings, todos, today]);
+  }, [habits, habitLogs, water, settings, todos, today, weeklyOf]);
 }
 
 function Header({ today }: { today: string }) {

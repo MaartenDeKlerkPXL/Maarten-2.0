@@ -5,11 +5,14 @@ import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt } from "../lib/dates";
 import { navigate } from "../lib/router";
 import {
-  describeSession, describeSet, fmtDuration, fmtKg, isImprovement, lowerIsBetter, sessionsFor, strengthWorkouts, trainingWeekStreak, weekKey, type Session,
+  describeSession, describeSet, fmtDuration, fmtKg, isImprovement, lowerIsBetter, sessionsFor, strengthWorkouts, trainingUnits, weekResults, weekStreak, type Session,
 } from "../lib/fitness";
+import { isSportHabit } from "../lib/useWeekly";
 import type { Exercise } from "../lib/types";
 import { PushupCard } from "../components/PushupCard";
 import { NextTrainingCard } from "../components/TrainingPlan";
+import { RulesButton } from "../components/TrainingRules";
+import { WeekPlan } from "../components/WeekPlan";
 import { LineChart } from "../components/Charts";
 import { Sheet } from "../components/Sheet";
 import { Field, PageHeader } from "../components/ui";
@@ -148,19 +151,21 @@ function PushupSettings({ onClose }: { onClose: () => void }) {
 }
 
 export default function Fitness() {
-  const { workouts, sets, exercises, templates, habits } = useData();
+  const data = useData();
+  const { workouts, sets, exercises, templates, habits } = data;
   const today = useToday();
   const [openEx, setOpenEx] = useState<Exercise | null>(null);
   const [pushupSettings, setPushupSettings] = useState(false);
   const [cardioId, setCardioId] = useState<string | null>(null);
 
-  const perWeek = habits.find((h) => /sport/i.test(h.name))?.target_per_week ?? 2;
+  const perWeek = habits.find((h) => isSportHabit(h))?.target_per_week ?? 2;
   const done = workouts.filter((w) => sets.some((s) => s.workout_id === w.id));
   // alleen een warming-up is nog geen training
   const trained = strengthWorkouts(workouts, sets, exercises);
-  const thisWeek = trained.filter((w) => weekKey(w.workout_date) === weekKey(today)).length;
+  const weeks = weekResults(data, trained, trainingUnits(trained), today, perWeek);
+  const thisWeek = weeks[weeks.length - 1];
   const last30 = trained.filter((w) => w.workout_date >= addIsoDays(today, -30)).length;
-  const streak = trainingWeekStreak(trained, perWeek, today);
+  const streak = weekStreak(weeks);
 
   const sessions = useMemo(() => new Map(exercises.map((e) => [e.id, sessionsFor(e, workouts, sets)])), [exercises, workouts, sets]);
   const prs30 = useMemo(() => {
@@ -185,12 +190,13 @@ export default function Fitness() {
 
   return (
     <div>
-      <PageHeader title="Fitness" subtitle={`${last30} ${last30 === 1 ? "training" : "trainingen"} in de laatste 30 dagen`} />
+      <PageHeader title="Fitness" subtitle={`${last30} ${last30 === 1 ? "training" : "trainingen"} in de laatste 30 dagen`} action={<RulesButton />} />
       <NextTrainingCard />
+      <WeekPlan />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
-          { label: "Deze week", value: `${thisWeek}/${perWeek}` },
+          { label: thisWeek.status === "vrij" ? "Deze week (vrij)" : "Deze week", value: `${thisWeek.count}/${thisWeek.goal}` },
           { label: "Weken op rij", value: `${streak}🔥` },
           { label: "Laatste 30 dagen", value: last30 },
           { label: "Records (30 d)", value: `${prs30}🏆` },

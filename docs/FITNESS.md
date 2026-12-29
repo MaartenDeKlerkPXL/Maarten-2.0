@@ -16,6 +16,9 @@ Alle UI-tekst is Nederlands; gewichten in kg.
 | `src/lib/outbox.ts` | Wachtrij op het toestel, zodat er zonder bereik niets verloren gaat. Puur, met tests. |
 | `src/components/TrainingPlan.tsx` | Kaart "Volgende training" en `useNextTraining()` (starten/verdergaan). |
 | `src/pages/TrainingSchema.tsx` | `#/fitness/schema` (trainingen, komende weken, vaste dagen) en `#/fitness/schema/<id>` (sjabloon bewerken). |
+| `src/components/WeekPlan.tsx` | Weekplanning op `#/fitness` en `TrainingSheet` (verplaatsen, thuis doen, overslaan met reden, geen zin). |
+| `src/components/TrainingRules.tsx` | Knop **Regels** met de eigen regels, ook tijdens een training; `useRule()` toont een regel op het juiste moment. |
+| `src/lib/useWeekly.ts` | Weekstand van gewoontes voor Vandaag, Doelen en de gewoontekaart. Sporten volgt het trainingsschema. |
 | `src/components/Stepper.tsx` | Getal-invoer met − / + knoppen. |
 | `src/lib/fitness.test.ts` | Tests van de rekenlogica (`npm test`). Gebruik verzonnen datums en gewichten: de repo is publiek. |
 | `src/components/PushupCard.tsx` | Pushup-kaart (ook op de voorpagina) + `usePushupPlan()`. |
@@ -53,6 +56,8 @@ Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `au
 - **`training_schedule`**: weekdag, sjabloon, uitwijkdag, geldig van/tot.
 - **`training_periods`**: weekdoel en maximum aantal sets per periode, zodat oude weken hun eigen doel houden.
 - **`planned_trainings`**: alleen de **afwijkingen** van het weekschema (verplaatst, extra, overgeslagen), met `original_date` als sleutel.
+- **`training_rules`**: eigen regels, zelf aan te passen. `shown_at` bepaalt waar de app een regel ook zelf laat zien: `na_missen` of `geen_zin`.
+- **`training_weeks`**: weken die je hebt vastgezet (`week_start` = maandag).
 
 `occurrences()` rekent hieruit de geplande trainingen uit; er wordt niets vooruit opgeslagen. Of een training **gedaan** is volgt uit de gelogde training (`isDone`): een `workout` met minstens één kracht-, core- of thuisoefening en dezelfde `plan_date`, of zonder `plan_date` op de geplande dag zelf. `nextTraining()` houdt een gemiste training open tot en met de uitwijkdag. Reken met `original` (niet met de verplaatste datum) voor welke oefeningen en hoeveel sets er gelden.
 
@@ -69,6 +74,25 @@ Het eigen schema (sjablonen, dagen, periodes) staat alleen in de database.
 
 Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de store, maar oefeningen en stappen worden nu via SQL aangepast (zie onderaan).
 
+## Missen, verplaatsen en overslaan
+
+`occurrenceStatus()` geeft per geplande training:
+
+| Status | Wanneer | Telt als gemist |
+| --- | --- | --- |
+| `gedaan` | gelogd bij deze geplande dag, ook thuis | nee |
+| `gepland` / `vandaag` / `inhalen` | nog te doen, of gemist maar de uitwijkdag is nog niet voorbij | nee |
+| `gemist` | ook de uitwijkdag is voorbij | ja |
+| `overgeslagen` | reden werk of iets anders | ja |
+| `vrij` | reden ziek, geblesseerd of vakantie (`SKIP_REASONS.excused`) | nee |
+
+- **Verplaatsen** zet alleen `planned_date`; de training blijft bij zijn oorspronkelijke dag en week horen.
+- **Geen zin** is geen reden: de app toont de regel en biedt trainen, thuis trainen of verplaatsen aan.
+- Ziek, geblesseerd en vakantie kun je tot en met een datum in één keer afmelden, ook achteraf via **Vorige**.
+- `missedInRow()` telt gemiste trainingen achter elkaar. Bij één verschijnt "De volgende sla je niet over." Elke latere training, ook een losse, zet hem op 0.
+
+**Weekdoel en streak** (`weekResults`, `weekStreak`): elke week rekent met het doel van de periode die toen gold (`training_periods`), en daarbuiten met het doel van de gewoonte Sporten. Een ingehaalde training telt voor de week waarin hij gepland stond. Een week met een afmelding (`vrij`) of die nog loopt (`bezig`) telt niet mee en breekt niets; haal je het doel toch, dan telt hij gewoon.
+
 ## Een training loggen (`Workout.tsx`)
 
 1. Op `#/fitness` start de kaart **Volgende training** de geplande training (of een losse), of opent de training van vandaag die nog loopt (**Verder**). Bij het starten worden de oefeningen van het sjabloon gekopieerd naar `workout_exercises` (`plansFromTemplate`); het sjabloon later wijzigen verandert deze training dus niet.
@@ -83,7 +107,7 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 
 **Rusttimer**: bewaart de eindtijd op het toestel en klopt dus na het herladen. Een vergrendelde iPhone laat geen geluid of trilling toe; daarom blijft het scherm tijdens de training aan.
 
-**Zonder bereik**: `workouts`, `workout_sets`, `workout_exercises` en het afvinken van een gewoonte lopen via de wachtrij (`saveQueued`/`removeQueued` in de store). Elke wijziging staat eerst in `localStorage` en wordt daarna in volgorde verstuurd: meteen, elke 10 seconden en zodra er weer bereik is. Na elke keer laden bewaart de store ook een kopie van de fitnessgegevens, zodat de pagina offline opent.
+**Zonder bereik**: `workouts`, `workout_sets`, `workout_exercises`, de weekplanning en het afvinken van een gewoonte lopen via de wachtrij (`saveQueued`/`removeQueued` in de store). Elke wijziging staat eerst in `localStorage` en wordt daarna in volgorde verstuurd: meteen, elke 10 seconden en zodra er weer bereik is. Na elke keer laden bewaart de store ook een kopie van de fitnessgegevens, zodat de pagina offline opent.
 
 **Meer dan 1000 rijen**: Supabase geeft er standaard hooguit 1000 per keer terug. Gebruik `all()` in de store voor tabellen die blijven groeien.
 
@@ -95,7 +119,7 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
   - `reps`: meeste herhalingen; `time`: langste tijd.
   - `cardio`: snelheid in km/u als afstand én tijd bekend zijn, anders het niveau.
 - **PR**: badge in de training als de metric van vandaag beter is dan alle eerdere (`isImprovement`, houdt rekening met `assist`).
-- Overzicht: sparkline per oefening, **Delta** van eerste naar laatste sessie (voor `weight`/`assist` het verschil in topgewicht in kg), aantal PR's in 30 dagen, trainingen in 30 dagen, en een **weekstreak** (`trainingWeekStreak`: weken achter elkaar waarin het weekdoel van de gewoonte Sporten gehaald is).
+- Overzicht: sparkline per oefening, **Delta** van eerste naar laatste sessie (voor `weight`/`assist` het verschil in topgewicht in kg), aantal PR's in 30 dagen, trainingen in 30 dagen, en een **weekstreak** (`weekStreak`, zie hierboven).
 - Tik op een oefening voor het detailblad: grafiek, beste prestatie en alle sessies.
 
 ## Gewichtsadvies (`advise` + `suggestNext`)

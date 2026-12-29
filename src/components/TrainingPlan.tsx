@@ -1,11 +1,13 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { CalendarClock, CalendarDays, Dumbbell, House, Play } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt, relativeDay } from "../lib/dates";
-import { describeTarget, nextTraining, plansFromTemplate, replacedByHome, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
+import { describeTarget, missedInRow, nextTraining, plansFromTemplate, replacedByHome, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
 import { navigate } from "../lib/router";
 import type { WorkoutTemplate } from "../lib/types";
+import { useRule } from "./TrainingRules";
+import { TrainingSheet } from "./WeekPlan";
 
 /** De eerstvolgende training volgens het weekschema, plus de training die vandaag al loopt. */
 export function useNextTraining() {
@@ -13,8 +15,12 @@ export function useNextTraining() {
   const { workouts, sets, exercises, workoutExercises, createWorkout, updateWorkout, saveWorkoutExercise, deleteWorkoutExercise } = data;
   const today = useToday();
   const { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings } = data;
-  const next = useMemo(
-    () => nextTraining({ templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings }, strengthWorkouts(workouts, sets, exercises), today),
+  const { next, missed } = useMemo(
+    () => {
+      const plan = { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings };
+      const done = strengthWorkouts(workouts, sets, exercises);
+      return { next: nextTraining(plan, done, today), missed: missedInRow(plan, done, today) };
+    },
     [templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings, workouts, sets, exercises, today],
   );
   const running = [...workouts].reverse().find((w) => w.workout_date === today && !w.finished_at && (w.kind === "kracht" || w.kind === "thuis"));
@@ -35,10 +41,10 @@ export function useNextTraining() {
   const canGoHome = !running || (running.kind !== "thuis" && !strengthWorkouts([running], sets, exercises).length);
 
   /** Begin de thuistraining, in plaats van de training van vandaag of een gemiste training. */
-  const startHome = () => {
+  const startHome = (o: Occurrence | null = replaces) => {
     if (running && !canGoHome) return navigate(`/fitness/training/${running.id}`);
     const id = running?.id ?? crypto.randomUUID();
-    const plan_date = running?.plan_date ?? replaces?.original ?? null;
+    const plan_date = running?.plan_date ?? o?.original ?? null;
     const fields = { kind: "thuis" as const, template_id: homeTemplate?.id ?? null, plan_date };
     const items = homeTemplate ? templateItems(data, exercises, homeTemplate.id, plan_date ?? today) : [];
     const plans = plansFromTemplate(items, id, new Date().toISOString(), () => crypto.randomUUID());
@@ -49,7 +55,7 @@ export function useNextTraining() {
     } else createWorkout(today, { id, ...fields }, plans);
     navigate(`/fitness/training/${id}`);
   };
-  return { next, running, start, startHome, canGoHome, replaces };
+  return { next, missed, running, start, startHome, canGoHome, replaces };
 }
 
 export const warmupText = (t: WorkoutTemplate) => (t.warmup_minutes ? `${t.warmup_minutes} min ${t.warmup_note ?? "warming-up"}` : null);
@@ -88,7 +94,9 @@ export function NextTrainingCard() {
   const data = useData();
   const { exercises, templates } = data;
   const today = useToday();
-  const { next, running, start, startHome, canGoHome, replaces } = useNextTraining();
+  const { next, missed, running, start, startHome, canGoHome, replaces } = useNextTraining();
+  const [cannot, setCannot] = useState(false);
+  const missRule = useRule("na_missen", "");
   const active = running && templates.find((t) => t.id === running.template_id);
   const template = running ? active : next?.template;
   const date = running ? running.plan_date ?? running.workout_date : next?.original;
@@ -114,6 +122,12 @@ export function NextTrainingCard() {
           <CalendarClock className="size-3.5 shrink-0" /> Nog in te halen {next.lastDay === today ? "vandaag" : `tot en met ${fmt(next.lastDay, "EEEE")}`}
         </p>
       )}
+      {!running && next && missed > 0 && (
+        <div className="mt-3 rounded-2xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-3">
+          <p className="font-semibold text-amber-200">{missed === 1 ? "De volgende sla je niet over." : "Deze gaat door, desnoods thuis."}</p>
+          <p className="mt-0.5 text-xs text-amber-200/80">{missed === 1 ? "Je hebt één training gemist." : `Je hebt ${missed} trainingen achter elkaar gemist.`} {missRule}</p>
+        </div>
+      )}
       {!running && next?.moved && <p className="mt-2 text-xs text-faint">Verplaatst van {fmt(next.original, "EEEE d MMMM")}</p>}
       {template && items.length > 0 && <div className="mt-4"><ItemList items={items} template={template} /></div>}
       {!running && !next && (
@@ -128,7 +142,7 @@ export function NextTrainingCard() {
         </button>
       </div>
       {canGoHome && !(next === replaces && next?.template.place === "thuis") && (
-        <button onClick={startHome} className="btn btn-ghost mt-2 h-auto w-full py-3">
+        <button onClick={() => startHome()} className="btn btn-ghost mt-2 h-auto w-full py-3">
           <House className="size-4 shrink-0" />
           <span className="text-left leading-tight">
             Thuistraining
@@ -139,8 +153,12 @@ export function NextTrainingCard() {
         </button>
       )}
       {!running && next && (
-        <button onClick={() => start(null)} className="mt-1 min-h-11 w-full text-center text-xs font-medium text-muted hover:text-text">Of begin een losse training</button>
+        <div className="mt-1 grid grid-cols-2 gap-2 text-xs font-medium text-muted">
+          <button onClick={() => setCannot(true)} className="min-h-11 hover:text-text">Lukt het niet?</button>
+          <button onClick={() => start(null)} className="min-h-11 hover:text-text">Losse training</button>
+        </div>
       )}
+      {cannot && next && <TrainingSheet training={next} start="skip" onClose={() => setCannot(false)} />}
     </section>
   );
 }

@@ -53,6 +53,7 @@ function Upcoming() {
                   <span className="w-24 shrink-0 text-muted first-letter:uppercase">{fmt(o.date, "EEEEEE d MMM")}</span>
                   <span className="min-w-0 flex-1 truncate font-medium">
                     {o.template.name}
+                    {o.skipped && <span className="font-normal text-faint"> · {o.reason}</span>}
                     {o.moved && <span className="font-normal text-faint"> · was {fmt(o.original, "EEEEEE")}</span>}
                   </span>
                   {ok ? <Check className="size-4 text-success" aria-label="Gedaan" /> : <span className="text-xs text-faint">{templateItems(data, exercises, o.template.id, o.original).length} oef.</span>}

@@ -322,19 +322,6 @@ export function weekKey(date: string) {
   return iso(weekStart(parseIso(date)));
 }
 
-export function trainingWeekStreak(workouts: Workout[], perWeek: number, today: string): number {
-  const counts = new Map<string, number>();
-  for (const w of workouts) counts.set(weekKey(w.workout_date), (counts.get(weekKey(w.workout_date)) ?? 0) + 1);
-  let wk = weekKey(today);
-  let n = (counts.get(wk) ?? 0) >= perWeek ? 1 : 0;
-  wk = addIsoDays(wk, -7);
-  while ((counts.get(wk) ?? 0) >= perWeek) {
-    n++;
-    wk = addIsoDays(wk, -7);
-  }
-  return n;
-}
-
 export const daysAgo = (date: string, today: string) => {
   const d = daysBetween(date, today);
   return d === 0 ? "vandaag" : d === 1 ? "gisteren" : `${d} dagen geleden`;
@@ -419,6 +406,98 @@ export const isDone = (o: Occurrence, done: Workout[]) =>
 /** De training die nu aan de beurt is: de eerste die nog open staat en nog kan (gepland of in te halen). */
 export function nextTraining(plan: TrainingPlan, done: Workout[], today: string): Occurrence | null {
   return occurrences(plan, addIsoDays(today, -7), addIsoDays(today, 60)).find((o) => !o.skipped && o.lastDay >= today && !isDone(o, done)) ?? null;
+}
+
+// ───────────── Overslaan, weekdoel en streak ─────────────
+export const SKIP_REASONS = [
+  { value: "ziek", label: "Ziek", excused: true },
+  { value: "geblesseerd", label: "Geblesseerd", excused: true },
+  { value: "vakantie", label: "Vakantie", excused: true },
+  { value: "werk", label: "Werk", excused: false },
+  { value: "iets anders", label: "Iets anders", excused: false },
+] as const;
+/** Ziek, geblesseerd of vakantie: geen overtreding en geen gebroken reeks. */
+export const isExcused = (o: Occurrence) => o.skipped && SKIP_REASONS.some((r) => r.excused && r.value === o.reason);
+
+export type OccurrenceStatus = "gedaan" | "vrij" | "overgeslagen" | "gemist" | "inhalen" | "vandaag" | "gepland";
+export function occurrenceStatus(o: Occurrence, done: Workout[], today: string): OccurrenceStatus {
+  if (isDone(o, done)) return "gedaan";
+  if (o.skipped) return isExcused(o) ? "vrij" : "overgeslagen";
+  if (o.date === today) return "vandaag";
+  if (o.date > today) return "gepland";
+  return o.lastDay >= today ? "inhalen" : "gemist";
+}
+
+/** Hoeveel trainingen je tot nu toe achter elkaar hebt gemist. Ziek zijn telt niet mee, en een latere training zet hem op 0. */
+export function missedInRow(plan: TrainingPlan, done: Workout[], today: string): number {
+  let n = 0;
+  for (const o of occurrences(plan, addIsoDays(today, -60), addIsoDays(today, 14)).reverse()) {
+    const status = occurrenceStatus(o, done, today);
+    if (status === "vrij" || status === "gepland" || status === "vandaag" || status === "inhalen") continue;
+    if (status === "gedaan" || done.some((w) => w.workout_date > o.date)) break;
+    n++;
+  }
+  return n;
+}
+
+/** Eén keer gesport, met de week (maandag) waarvoor het telt: een ingehaalde training hoort bij de week waarin hij gepland stond. */
+export interface TrainingUnit {
+  date: string;
+  week: string;
+}
+export const trainingUnits = (done: Workout[]): TrainingUnit[] =>
+  done.map((w) => ({ date: w.workout_date, week: weekKey(w.plan_date ?? w.workout_date) }));
+
+/** Hetzelfde voor de afgevinkte dagen van de gewoonte Sporten. */
+export function habitUnits(dates: Iterable<string>, done: Workout[]): TrainingUnit[] {
+  const byDate = new Map<string, Set<string>>();
+  for (const u of trainingUnits(done)) byDate.set(u.date, (byDate.get(u.date) ?? new Set()).add(u.week));
+  return [...dates].flatMap((date) => [...(byDate.get(date) ?? [weekKey(date)])].map((week) => ({ date, week })));
+}
+
+/** Weekdoel dat in deze week gold; buiten de periodes geldt `fallback`. */
+export const weekGoal = (periods: TrainingPeriod[], week: string, fallback: number) => periodOn(periods, addIsoDays(week, 6))?.week_goal ?? fallback;
+
+export interface WeekResult {
+  week: string;
+  goal: number;
+  count: number;
+  /** vrij = ziek, geblesseerd of vakantie: telt niet mee · bezig = kan nog gehaald worden */
+  status: "gehaald" | "vrij" | "bezig" | "gemist";
+}
+
+/** Resultaat per week, van de eerste training tot en met deze week. */
+export function weekResults(plan: TrainingPlan, done: Workout[], units: TrainingUnit[], today: string, fallback: number): WeekResult[] {
+  const now = weekKey(today);
+  const counts = new Map<string, number>();
+  for (const u of units) counts.set(u.week, (counts.get(u.week) ?? 0) + 1);
+  const first = [...counts.keys(), now].sort()[0];
+  const planned = new Map<string, Occurrence[]>();
+  for (const o of occurrences(plan, first, addIsoDays(now, 28))) {
+    const k = weekKey(o.original);
+    planned.set(k, [...(planned.get(k) ?? []), o]);
+  }
+  const out: WeekResult[] = [];
+  for (let week = first; week <= now; week = addIsoDays(week, 7)) {
+    const goal = weekGoal(plan.trainingPeriods, week, fallback);
+    const count = counts.get(week) ?? 0;
+    const list = planned.get(week) ?? [];
+    // zondag gemist maar maandag nog in te halen: de week is nog niet voorbij
+    const open = week === now || list.some((o) => !o.skipped && o.lastDay >= today && !isDone(o, done));
+    const status = count >= goal ? "gehaald" : list.some(isExcused) ? "vrij" : open ? "bezig" : "gemist";
+    out.push({ week, goal, count, status });
+  }
+  return out;
+}
+
+/** Weken achter elkaar met het weekdoel gehaald. Een vrije of nog lopende week telt niet mee en breekt niets. */
+export function weekStreak(results: WeekResult[]): number {
+  let n = 0;
+  for (const r of [...results].reverse()) {
+    if (r.status === "gemist") break;
+    if (r.status === "gehaald") n++;
+  }
+  return n;
 }
 
 /** De training die een thuistraining van vandaag vervangt: die van vandaag, of een gemiste die nog in te halen is. */

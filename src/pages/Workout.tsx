@@ -6,10 +6,12 @@ import { fmt, todayIso } from "../lib/dates";
 import { haptic } from "../lib/hooks";
 import { strengthWorkouts, workoutSteps } from "../lib/fitness";
 import type { WorkoutExercise } from "../lib/types";
+import { isSportHabit } from "../lib/useWeekly";
 import { useToast } from "../components/Toast";
 import { GuidedSteps } from "../components/GuidedWorkout";
 import { RestBar, useRest, useWakeLock } from "../components/RestTimer";
 import { PlaceBadge, useNextTraining } from "../components/TrainingPlan";
+import { RulesButton } from "../components/TrainingRules";
 import { WarmupBlock } from "../components/WarmupBlock";
 
 /** Pas melden als iets echt blijft hangen, niet bij elke set even. */
@@ -74,7 +76,7 @@ export default function WorkoutPage({ id }: { id: string }) {
     if (!workout.finished_at) updateWorkout(workout.id, { finished_at: new Date().toISOString() });
     // Sporten telt pas met minstens één kracht- of thuisoefening
     const real = strengthWorkouts([workout], sets, exercises).length > 0;
-    const habit = habits.find((h) => /sport/i.test(h.name));
+    const habit = habits.find(isSportHabit);
     if (real && habit) setHabitDone(habit.id, workout.workout_date);
     stop();
     haptic([20, 40, 60]);
@@ -95,6 +97,8 @@ export default function WorkoutPage({ id }: { id: string }) {
             {steps.length > 0 && ` · ${current ? `oefening ${current} van ${steps.length}` : `alle ${steps.length} oefeningen gedaan`}`}
           </p>
         </div>
+        <div className="flex gap-2">
+        <RulesButton />
         <button
           onClick={() => {
             if (count === 0 || confirm("Deze training verwijderen? Ook de afgevinkte sets gaan dan weg.")) {
@@ -108,6 +112,7 @@ export default function WorkoutPage({ id }: { id: string }) {
         >
           <Trash2 className="size-4" />
         </button>
+        </div>
       </header>
       {workout.kind === "thuis" && <div className="mb-4"><PlaceBadge place="thuis" /></div>}
       {steps.length > 0 && (
@@ -119,7 +124,7 @@ export default function WorkoutPage({ id }: { id: string }) {
       <div className="space-y-3">
         {warmups.length > 0 && <WarmupBlock workout={workout} options={warmups} minutes={template?.warmup_minutes || undefined} note={template?.warmup_note} />}
         {running?.id === workout.id && canGoHome && (
-          <button onClick={startHome} className="btn btn-ghost min-h-11 w-full text-muted"><House className="size-4" /> Toch thuis trainen</button>
+          <button onClick={() => startHome()} className="btn btn-ghost min-h-11 w-full text-muted"><House className="size-4" /> Toch thuis trainen</button>
         )}
         <GuidedSteps key={workout.kind} workout={workout} steps={steps} onRest={start} />
       </div>

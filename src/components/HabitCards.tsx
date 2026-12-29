@@ -4,7 +4,8 @@ import type { Habit } from "../lib/types";
 import { useData } from "../lib/store";
 import { useNow, useToday, haptic } from "../lib/hooks";
 import { DOW_SHORT, parseIso, isoDow } from "../lib/dates";
-import { dailyStreak, logSet, weekCount, weekDates, weeklyStatus, weeklyStreak } from "../lib/logic";
+import { dailyStreak, logSet, weekDates } from "../lib/logic";
+import { useWeeklyOf } from "../lib/useWeekly";
 import { CheckCircle, Ring } from "./ui";
 import { useToast } from "./Toast";
 
@@ -148,13 +149,10 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 /** Weekdoel (bv. 2x sporten, 3x Project Management). */
-export function WeeklyGoalCard({ habit }: { habit: Habit }) {
+export function WeeklyGoalCard({ habit: original }: { habit: Habit }) {
   const { toggleHabit } = useData();
   const today = useToday();
-  const done = useDone(habit.id);
-  const count = weekCount(done, today);
-  const status = weeklyStatus(habit, done, today);
-  const streak = weeklyStreak(done, habit.target_per_week, today);
+  const { habit, done, count, status, streak, missed } = useWeeklyOf()(original);
   const days = weekDates(today);
   const nextPlanned = habit.planned_days.find((d) => d > isoDow(parseIso(today)) && !done.has(days[d - 1]));
 
@@ -216,7 +214,7 @@ export function WeeklyGoalCard({ habit }: { habit: Habit }) {
       {status !== "done-today" && status !== "goal-met" && (
         <div className="mt-3 flex items-center justify-between gap-2">
           <p className="text-xs text-muted">
-            {status === "planned" || status === "backup" ? STATUS_TEXT[status] : nextPlanned ? `Volgende: ${["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"][nextPlanned - 1]}` : "Nog even doorzetten"}
+            {missed > 0 ? "De volgende sla je niet over." : status === "planned" || status === "backup" ? STATUS_TEXT[status] : nextPlanned ? `Volgende: ${["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"][nextPlanned - 1]}` : "Nog even doorzetten"}
           </p>
           <button
             onClick={() => {

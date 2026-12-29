@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  advise, describeTarget, isDone, metricOf, nextTraining, plansFromTemplate, replacedByHome, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
-  suggestNext, sessionsFor, templateItems, trainingPushups, trainingWeekStreak, workoutSteps, type TrainingPlan,
+  advise, describeTarget, habitUnits, isDone, metricOf, missedInRow, occurrenceStatus, nextTraining, plansFromTemplate, replacedByHome, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
+  suggestNext, sessionsFor, templateItems, trainingPushups, trainingUnits, weekResults, weekStreak, workoutSteps, type TrainingPlan,
 } from "./fitness";
 import type { Exercise, Settings, TemplateExercise, Workout, WorkoutExercise, WorkoutSet, WorkoutTemplate } from "./types";
 
@@ -133,9 +133,6 @@ describe("bestaand gedrag", () => {
   it("berekent het geschatte maximum", () => {
     expect(metricOf(exercise({}), [set({ weight_kg: 30, reps: 10 })]).metric).toBe(40);
   });
-  it("telt weken op rij", () => {
-    expect(trainingWeekStreak(["2030-01-07", "2030-01-11", "2030-01-14", "2030-01-18"].map((d) => workout(d)), 2, "2030-01-21")).toBe(2);
-  });
   it("verhoogt het pushup-doel na 5 van de 7 dagen", () => {
     const s = { pushup_start_date: "2030-01-07", pushup_start_target: 10, pushup_step: 5, pushup_goal: 100 } as Settings;
     const logs = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String(i), log_date: `2030-01-0${7 + i}`.replace("010", "10").replace("011", "11"), reps: 10, created_at: "" }));
@@ -247,5 +244,69 @@ describe("thuistraining", () => {
   it("zet geen vast aantal klaar bij zoveel als netjes lukt", () => {
     const items = templateItems({ ...plan, templateExercises: [row({ template_id: "H", exercise_id: "push", target_low: null, target_high: null })] }, [exercise({ id: "push", kind: "reps" })], "H", "2030-01-07");
     expect(plansFromTemplate(items, "w", "", () => "p")[0]).toMatchObject({ target_low: null, target_high: null });
+  });
+});
+
+describe("overslaan, weekdoel en streak", () => {
+  // maandag X (dinsdag inhalen) en vrijdag Y (zaterdag); vanaf 21 januari ook woensdag Z en een weekdoel van 3
+  const p: TrainingPlan = { ...plan, trainingPeriods: [
+    { id: "p1", valid_from: "2030-01-07", valid_until: "2030-01-20", week_goal: 2, max_sets: null },
+    { id: "p2", valid_from: "2030-01-21", valid_until: null, week_goal: 3, max_sets: null },
+  ] };
+  const skip = (original_date: string, reason: string) => ({ id: original_date, original_date, planned_date: original_date, template_id: null, status: "overgeslagen" as const, reason });
+  const withPlanned = (...plannedTrainings: TrainingPlan["plannedTrainings"]) => ({ ...p, plannedTrainings });
+  const did = (...days: string[]) => days.map((d) => { const [date, plan_date] = d.split("<"); return workout(date, { plan_date: plan_date ?? date }); });
+  const results = (pl: TrainingPlan, done: Workout[], today: string) => weekResults(pl, done, trainingUnits(done), today, 2);
+  const streak = (pl: TrainingPlan, done: Workout[], today: string) => weekStreak(results(pl, done, today));
+  const W1 = ["2030-01-07", "2030-01-11"], W2 = ["2030-01-14", "2030-01-18"], W3 = ["2030-01-21", "2030-01-23", "2030-01-25"];
+
+  it("houdt de reeks heel als het weekdoel van 2 naar 3 gaat", () => {
+    const done = did(...W1, ...W2, ...W3);
+    expect(streak(p, done, "2030-01-28")).toBe(3);
+    expect(results(p, done, "2030-01-28").map((r) => `${r.count}/${r.goal} ${r.status}`)).toEqual(["2/2 gehaald", "2/2 gehaald", "3/3 gehaald", "0/3 bezig"]);
+    expect(streak(p, did(...W1, ...W2), "2030-01-21")).toBe(2);
+    expect(streak(p, did(...W1, ...W2, "2030-01-21", "2030-01-23"), "2030-01-28")).toBe(0);
+  });
+  it("oude weken van vóór het schema rekenen met het oude doel", () => {
+    const old = [workout("2029-12-31"), workout("2030-01-02")];
+    expect(streak(p, [...old, ...did(...W1)], "2030-01-14")).toBe(2);
+  });
+  it("een ingehaalde training telt voor de week waarin hij gepland stond", () => {
+    const sunday: TrainingPlan = { ...p, trainingSchedule: [{ id: "a", template_id: "X", weekday: 4, fallback_weekday: 5, valid_from: "2030-01-07", valid_until: null }, { id: "b", template_id: "Y", weekday: 7, fallback_weekday: 1, valid_from: "2030-01-07", valid_until: null }] };
+    // zondag 13 januari gemist: maandag kan nog, dus nog niets gebroken
+    expect(results(sunday, did("2030-01-10"), "2030-01-14").map((r) => r.status)).toEqual(["bezig", "bezig"]);
+    expect(results(sunday, did("2030-01-10"), "2030-01-15").map((r) => r.status)).toEqual(["gemist", "bezig"]);
+    const done = did("2030-01-10", "2030-01-14<2030-01-13");
+    expect(results(sunday, done, "2030-01-14").map((r) => r.count)).toEqual([2, 0]);
+    expect(streak(sunday, done, "2030-01-14")).toBe(1);
+  });
+  it("ziek, geblesseerd en vakantie breken niets; werk en iets anders wel", () => {
+    const done = did(...W1, "2030-01-14", ...W3);
+    for (const r of ["ziek", "geblesseerd", "vakantie"]) expect(streak(withPlanned(skip("2030-01-18", r)), done, "2030-01-28")).toBe(2);
+    for (const r of ["werk", "iets anders"]) expect(streak(withPlanned(skip("2030-01-18", r)), done, "2030-01-28")).toBe(1);
+  });
+  it("weekdoel gehaald ondanks ziek telt gewoon mee", () => {
+    expect(streak(withPlanned(skip("2030-01-18", "ziek")), did(...W1, "2030-01-14", "2030-01-19"), "2030-01-21")).toBe(2);
+  });
+  it("verplaatsen is geen missen", () => {
+    const moved = withPlanned({ id: "m", original_date: "2030-01-11", planned_date: "2030-01-13", template_id: null, status: "gepland", reason: null });
+    const at = (today: string, done: Workout[]) => occurrenceStatus(occurrences(moved, "2030-01-13", "2030-01-13")[0], done, today);
+    expect([at("2030-01-12", []), at("2030-01-13", []), at("2030-01-14", []), at("2030-01-13", did("2030-01-13<2030-01-11"))]).toEqual(["gepland", "vandaag", "gemist", "gedaan"]);
+    expect(missedInRow(moved, did("2030-01-07"), "2030-01-12")).toBe(0);
+  });
+  it("telt gemiste trainingen achter elkaar", () => {
+    expect(missedInRow(p, did("2030-01-07"), "2030-01-12")).toBe(0); // vandaag nog in te halen
+    expect(missedInRow(p, did("2030-01-07"), "2030-01-13")).toBe(1);
+    expect(missedInRow(p, did("2030-01-07"), "2030-01-16")).toBe(2);
+    expect(missedInRow(p, did("2030-01-07", "2030-01-14"), "2030-01-16")).toBe(0);
+    expect(missedInRow(p, [...did("2030-01-07"), workout("2030-01-12", { plan_date: null, kind: "thuis" })], "2030-01-13")).toBe(0);
+  });
+  it("ziek is geen gemiste training, werk wel, ook als je het vooraf meldt", () => {
+    expect(missedInRow(withPlanned(skip("2030-01-11", "ziek")), did("2030-01-07"), "2030-01-13")).toBe(0);
+    expect(missedInRow(withPlanned(skip("2030-01-11", "werk")), did("2030-01-07"), "2030-01-10")).toBe(1);
+    expect(missedInRow(withPlanned(skip("2030-01-14", "ziek")), did("2030-01-07"), "2030-01-16")).toBe(1);
+  });
+  it("koppelt afgevinkte dagen aan de week van de training", () => {
+    expect(habitUnits(["2030-01-15", "2030-01-10"], did("2030-01-15<2030-01-13"))).toEqual([{ date: "2030-01-15", week: "2030-01-07" }, { date: "2030-01-10", week: "2030-01-07" }]);
   });
 });

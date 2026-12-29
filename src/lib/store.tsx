@@ -3,8 +3,9 @@ import { supabase } from "./supabase";
 import { addIsoDays, todayIso } from "./dates";
 import { useToast } from "../components/Toast";
 import type {
-  Birthday, Category, Countdown, Exercise, Habit, HabitLog, HabitTimer, Inspiration, ProjectProgress, ProjectSource, ProjectTask, PushupLog,
-  RecurringTodo, ScheduleItem, Settings, Todo, WaterLog, Workout, WorkoutSet,
+  Birthday, Category, Countdown, Exercise, Habit, HabitLog, HabitTimer, Inspiration, PlannedTraining, ProjectProgress, ProjectSource,
+  ProjectTask, PushupLog, RecurringTodo, ScheduleItem, Settings, TemplateExercise, Todo, TrainingPeriod, TrainingSchedule, WaterLog, Workout,
+  WorkoutSet, WorkoutTemplate,
 } from "./types";
 import { parseTaskText } from "../../supabase/functions/_shared/todoMarkdown.ts";
 
@@ -29,12 +30,18 @@ interface DataState {
   projectTasks: ProjectTask[];
   projectProgress: ProjectProgress[];
   countdowns: Countdown[];
+  templates: WorkoutTemplate[];
+  templateExercises: TemplateExercise[];
+  trainingSchedule: TrainingSchedule[];
+  trainingPeriods: TrainingPeriod[];
+  plannedTrainings: PlannedTraining[];
 }
 
 const EMPTY: DataState = {
   loading: true, settings: null, categories: [], todos: [], schedule: [], habits: [], habitLogs: [],
   timers: [], birthdays: [], water: [], recurring: [], exercises: [], workouts: [], sets: [], pushups: [], inspiration: [],
   projects: [], projectTasks: [], projectProgress: [], countdowns: [],
+  templates: [], templateExercises: [], trainingSchedule: [], trainingPeriods: [], plannedTrainings: [],
 };
 
 type ListKey = Exclude<keyof DataState, "loading" | "settings">;
@@ -43,6 +50,8 @@ const TABLES: Record<ListKey, string> = {
   timers: "habit_timers", birthdays: "birthdays", water: "water_logs", recurring: "recurring_todos",
   exercises: "exercises", workouts: "workouts", sets: "workout_sets", pushups: "pushup_logs", inspiration: "inspiration",
   projects: "project_sources", projectTasks: "project_tasks", projectProgress: "project_progress", countdowns: "countdowns",
+  templates: "workout_templates", templateExercises: "template_exercises", trainingSchedule: "training_schedule",
+  trainingPeriods: "training_periods", plannedTrainings: "planned_trainings",
 };
 
 export type NewTodo = Partial<Omit<Todo, "id">> & { title: string };
@@ -59,6 +68,17 @@ function projectQueries(since: string) {
     unwrap<ProjectTask[]>(supabase.from("project_tasks").select("*").order("volgorde").limit(10000)),
     unwrap<ProjectProgress[]>(supabase.from("project_progress").select("*").gte("datum", since).order("datum").limit(20000)),
   ] as const;
+}
+
+async function loadTrainingPlan() {
+  const [templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings] = await Promise.all([
+    unwrap<WorkoutTemplate[]>(supabase.from("workout_templates").select("*").order("sort")),
+    unwrap<TemplateExercise[]>(supabase.from("template_exercises").select("*").order("sort")),
+    unwrap<TrainingSchedule[]>(supabase.from("training_schedule").select("*").order("valid_from")),
+    unwrap<TrainingPeriod[]>(supabase.from("training_periods").select("*").order("valid_from")),
+    unwrap<PlannedTraining[]>(supabase.from("planned_trainings").select("*").order("original_date")),
+  ]);
+  return { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings };
 }
 
 function useDataStore() {
@@ -82,7 +102,7 @@ function useDataStore() {
         return r.data as T;
       });
     try {
-      const [settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, pushups, inspiration, countdowns, projects, projectTasks, projectProgress] = await Promise.all([
+      const [settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, pushups, inspiration, countdowns, trainingPlan, projects, projectTasks, projectProgress] = await Promise.all([
         q<Settings>(supabase.from("settings").select("*").maybeSingle()),
         q<Category[]>(supabase.from("categories").select("*").order("sort")),
         q<Todo[]>(supabase.from("todos").select("*").is("archived_at", null).order("due_date", { nullsFirst: false }).limit(2000)),
@@ -99,11 +119,12 @@ function useDataStore() {
         q<PushupLog[]>(supabase.from("pushup_logs").select("*").gte("log_date", since).order("created_at").limit(10000)),
         q<Inspiration[]>(supabase.from("inspiration").select("*").order("sotd_date", { ascending: false }).limit(2000)),
         q<Countdown[]>(supabase.from("countdowns").select("*").order("datum")),
+        loadTrainingPlan(),
         ...projectQueries(since),
       ] as const);
       setState({
         loading: false, settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, pushups,
-        inspiration, countdowns, projects: projects as ProjectSource[], projectTasks: projectTasks as ProjectTask[], projectProgress: projectProgress as ProjectProgress[],
+        inspiration, countdowns, ...trainingPlan, projects: projects as ProjectSource[], projectTasks: projectTasks as ProjectTask[], projectProgress: projectProgress as ProjectProgress[],
       });
     } catch (e) {
       setState((s) => ({ ...s, loading: false }));
@@ -242,8 +263,11 @@ function useDataStore() {
   const removePushup = useCallback((id: string) => removeRow("pushups", id), [removeRow]);
 
   // ── Fitness
-  const createWorkout = useCallback((date: string) =>
-    upsert("workouts", { id: crypto.randomUUID(), workout_date: date, notes: null, finished_at: null, created_at: new Date().toISOString() }), [upsert]);
+  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "kind" | "template_id" | "plan_date">> = {}) =>
+    upsert("workouts", {
+      id: crypto.randomUUID(), workout_date: date, notes: null, finished_at: null, created_at: new Date().toISOString(),
+      kind: "kracht", template_id: null, plan_date: null, ...extra,
+    }), [upsert]);
   const updateWorkout = useCallback((id: string, patch: Partial<Workout>) => patchRow("workouts", id, patch), [patchRow]);
   const deleteWorkout = useCallback(async (id: string) => {
     setList("sets", (l) => l.filter((x) => x.workout_id !== id));
@@ -257,6 +281,30 @@ function useDataStore() {
   const deleteSet = useCallback((id: string) => removeRow("sets", id), [removeRow]);
   const saveExercise = useCallback((e: Partial<Exercise> & { name: string }) =>
     upsert("exercises", { kind: "weight", grp: "kracht", increment_kg: 2.5, active: true, sort: 100, ...e } as Exercise), [upsert]);
+
+  // ── Trainingsplan
+  const saveTemplate = useCallback((t: Partial<WorkoutTemplate> & { name: string }) =>
+    upsert("templates", {
+      place: "sportschool", warmup_minutes: 10, warmup_note: null, active: true,
+      sort: Math.max(0, ...stateRef.current.templates.map((x) => x.sort)) + 1, ...t,
+    } as WorkoutTemplate), [upsert]);
+  const saveTemplateExercise = useCallback((r: Partial<TemplateExercise> & { template_id: string; exercise_id: string }) =>
+    upsert("templateExercises", {
+      sets: 3, target_low: 8, target_high: 12, rest_seconds: 90, note: null, valid_from: null, valid_until: null,
+      sort: Math.max(0, ...stateRef.current.templateExercises.filter((x) => x.template_id === r.template_id).map((x) => x.sort)) + 1, ...r,
+    } as TemplateExercise), [upsert]);
+  const deleteTemplateExercise = useCallback((id: string) => removeRow("templateExercises", id), [removeRow]);
+  const reorderTemplateExercises = useCallback(async (ids: string[]) => {
+    const rank = new Map(ids.map((id, i) => [id, i + 1]));
+    const changed = stateRef.current.templateExercises.filter((r) => rank.has(r.id) && r.sort !== rank.get(r.id));
+    setList("templateExercises", (l) => l.map((r) => (rank.has(r.id) ? { ...r, sort: rank.get(r.id)! } : r)));
+    const results = await Promise.all(changed.map((r) => supabase.from("template_exercises").update({ sort: rank.get(r.id) }).eq("id", r.id)));
+    const err = results.find((r) => r.error)?.error;
+    if (err) {
+      fail(err);
+      refresh();
+    }
+  }, [fail, refresh, setList]);
 
   // ── Verjaardagen, rooster, categorieën
   const saveBirthday = useCallback((b: Partial<Birthday> & { name: string }) =>
@@ -430,6 +478,7 @@ function useDataStore() {
     toggleHabit, setHabitDone, startTimer, stopTimer, saveHabit, deleteHabit,
     addWater, removeWater, addPushups, removePushup,
     createWorkout, updateWorkout, deleteWorkout, saveSet, deleteSet, saveExercise,
+    saveTemplate, saveTemplateExercise, deleteTemplateExercise, reorderTemplateExercises,
     saveBirthday, deleteBirthday, saveSchedule, deleteSchedule, saveCategory,
     saveRecurring, deleteRecurring,
     updateSettings, syncEvents, decideInspiration, updateInspiration, syncAwwwards,

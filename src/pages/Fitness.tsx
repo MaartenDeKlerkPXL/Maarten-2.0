@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronRight, Dumbbell, Play, Settings2, Trophy } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Dumbbell, Settings2, Trophy } from "lucide-react";
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt } from "../lib/dates";
@@ -9,6 +9,7 @@ import {
 } from "../lib/fitness";
 import type { Exercise } from "../lib/types";
 import { PushupCard } from "../components/PushupCard";
+import { NextTrainingCard } from "../components/TrainingPlan";
 import { LineChart } from "../components/Charts";
 import { Sheet } from "../components/Sheet";
 import { Field, PageHeader } from "../components/ui";
@@ -147,7 +148,7 @@ function PushupSettings({ onClose }: { onClose: () => void }) {
 }
 
 export default function Fitness() {
-  const { workouts, sets, exercises, createWorkout, habits } = useData();
+  const { workouts, sets, exercises, templates, habits } = useData();
   const today = useToday();
   const [openEx, setOpenEx] = useState<Exercise | null>(null);
   const [pushupSettings, setPushupSettings] = useState(false);
@@ -155,7 +156,6 @@ export default function Fitness() {
 
   const perWeek = habits.find((h) => /sport/i.test(h.name))?.target_per_week ?? 2;
   const done = workouts.filter((w) => sets.some((s) => s.workout_id === w.id));
-  const todays = workouts.find((w) => w.workout_date === today);
   const thisWeek = done.filter((w) => weekKey(w.workout_date) === weekKey(today)).length;
   const last30 = done.filter((w) => w.workout_date >= addIsoDays(today, -30)).length;
   const streak = trainingWeekStreak(done, perWeek, today);
@@ -178,25 +178,13 @@ export default function Fitness() {
   const cardioWithData = cardio.filter((e) => (sessions.get(e.id)?.length ?? 0) > 0);
   const cardioEx = cardio.find((e) => e.id === cardioId) ?? cardioWithData.sort((a, b) => (sessions.get(b.id)!.length - sessions.get(a.id)!.length))[0] ?? cardio[0];
   const cardioSessions = cardioEx ? sessions.get(cardioEx.id) ?? [] : [];
-  const strength = exercises.filter((e) => e.active && e.grp !== "warmup");
-
-  const start = async () => {
-    if (todays) return navigate(`/fitness/training/${todays.id}`);
-    const w = await createWorkout(today);
-    navigate(`/fitness/training/${w.id}`);
-  };
+  // thuisoefeningen pas tonen als je ze gedaan hebt; losse cardio hoort hier niet
+  const strength = exercises.filter((e) => e.active && (e.grp === "kracht" || e.grp === "core" || (e.grp === "thuis" && sessions.get(e.id)?.length)));
 
   return (
     <div>
-      <PageHeader
-        title="Fitness"
-        subtitle={`${last30} trainingen in de laatste 30 dagen`}
-        action={
-          <button onClick={start} className="btn btn-primary whitespace-nowrap">
-            <Play className="size-4" fill="currentColor" /> {todays ? "Verder" : "Start training"}
-          </button>
-        }
-      />
+      <PageHeader title="Fitness" subtitle={`${last30} trainingen in de laatste 30 dagen`} />
+      <NextTrainingCard />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
@@ -293,6 +281,7 @@ export default function Fitness() {
                   <div className="min-w-0 flex-1">
                     <p className="font-medium first-letter:uppercase">{fmt(w.workout_date, "EEEE d MMMM")}</p>
                     <p className="text-xs text-muted">
+                      {w.template_id && `${templates.find((t) => t.id === w.template_id)?.name ?? "Training"} · `}
                       {exCount} oefeningen · {ws.length} sets{volume ? ` · ${Math.round(volume).toLocaleString("nl-NL")} kg volume` : ""}
                     </p>
                   </div>

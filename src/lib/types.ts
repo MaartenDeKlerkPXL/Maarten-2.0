@@ -129,13 +129,18 @@ export interface Exercise {
   id: string;
   name: string;
   kind: ExerciseKind;
-  grp: "warmup" | "kracht" | "core";
+  /** thuis = zonder apparaten · cardio = losse cardio (buiten/roeien), geen warming-up */
+  grp: "warmup" | "kracht" | "core" | "thuis" | "cardio";
   increment_kg: number;
   /** vaste gewichten op de machine (de +/- springt hiertussen); null = vrije stappen */
   weight_steps: number[] | null;
+  /** korte uitleg van de uitvoering */
+  instructions: string | null;
   sort: number;
   active: boolean;
 }
+
+export type WorkoutKind = "kracht" | "thuis" | "cardio" | "conditietest";
 
 export interface Workout {
   id: string;
@@ -143,6 +148,63 @@ export interface Workout {
   notes: string | null;
   finished_at: string | null;
   created_at: string;
+  kind: WorkoutKind;
+  template_id: string | null;
+  /** dag volgens het weekschema waar deze training bij hoort (ook als je hem eerder of later doet) */
+  plan_date: string | null;
+}
+
+export interface WorkoutTemplate {
+  id: string;
+  name: string;
+  place: "sportschool" | "thuis";
+  warmup_minutes: number;
+  warmup_note: string | null;
+  sort: number;
+  active: boolean;
+}
+
+export interface TemplateExercise {
+  id: string;
+  template_id: string;
+  exercise_id: string;
+  sort: number;
+  sets: number;
+  /** herhalingen, of seconden bij oefeningen op tijd; null = zoveel als netjes lukt */
+  target_low: number | null;
+  target_high: number | null;
+  rest_seconds: number;
+  note: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+}
+
+export interface TrainingSchedule {
+  id: string;
+  template_id: string;
+  weekday: number;
+  fallback_weekday: number | null;
+  valid_from: string;
+  valid_until: string | null;
+}
+
+export interface TrainingPeriod {
+  id: string;
+  valid_from: string;
+  valid_until: string | null;
+  week_goal: number;
+  /** maximum aantal sets per oefening in deze periode (rustig opbouwen) */
+  max_sets: number | null;
+}
+
+/** Afwijking van het weekschema: verplaatst, andere training of overgeslagen. */
+export interface PlannedTraining {
+  id: string;
+  original_date: string;
+  planned_date: string;
+  template_id: string | null;
+  status: "gepland" | "overgeslagen";
+  reason: string | null;
 }
 
 export interface WorkoutSet {

@@ -17,6 +17,8 @@ const AgendaPage = lazy(() => import("./pages/AgendaPage"));
 const Goals = lazy(() => import("./pages/Goals"));
 const Fitness = lazy(() => import("./pages/Fitness"));
 const WorkoutPage = lazy(() => import("./pages/Workout"));
+const TrainingSchema = lazy(() => import("./pages/TrainingSchema"));
+const TemplatePage = lazy(() => import("./pages/TrainingSchema").then((m) => ({ default: m.TemplatePage })));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
 const More = lazy(() => import("./pages/More"));
@@ -33,6 +35,7 @@ const ROUTES: Record<string, ComponentType> = {
   "/agenda": AgendaPage,
   "/doelen": Goals,
   "/fitness": Fitness,
+  "/fitness/schema": TrainingSchema,
   "/projecten": Projects,
   "/meer": More,
   "/meer/verjaardagen": Birthdays,
@@ -146,6 +149,7 @@ function Shell() {
   const { loading, todos, syncEvents, inspiration, syncAwwwards } = useData();
   const [adding, setAdding] = useState(false);
   const workoutId = path.startsWith("/fitness/training/") ? path.slice("/fitness/training/".length) : null;
+  const templateId = path.startsWith("/fitness/schema/") ? path.slice("/fitness/schema/".length) : null;
   const projectId = path.startsWith("/projecten/") ? path.slice("/projecten/".length) : null;
   const Page = ROUTES[path] ?? Today;
 
@@ -184,7 +188,7 @@ function Shell() {
           ) : (
             <Suspense fallback={<Spinner />}>
               <div key={path} className="animate-fade-in">
-                {workoutId ? <WorkoutPage id={workoutId} /> : projectId ? <ProjectDetail id={projectId} /> : <Page />}
+                {workoutId ? <WorkoutPage id={workoutId} /> : templateId ? <TemplatePage key={templateId} id={templateId} /> : projectId ? <ProjectDetail id={projectId} /> : <Page />}
               </div>
             </Suspense>
           )}

@@ -19,4 +19,5 @@ Persoonlijk dashboard (PWA) in het Nederlands: gewoontes, todo's, agenda, fitnes
 - Persoonlijke data (rooster, verjaardagen, deadlines, repolijst, trainingen) staat **alleen in de database**, nooit in deze publieke repo.
 - Elke schemawijziging als migratie in `supabase/migrations/`; RLS `user_id = (select auth.uid())` op elke tabel.
 - UI-tekst in het Nederlands; hergebruik de componenten in `src/components/ui.tsx` en de bestaande stijl.
-- `npm run build` doet ook de typecheck; `npm run dev` om lokaal te draaien.
+- `npm run build` doet ook de typecheck; `npm test` draait de unit-tests (vitest); `npm run dev` om lokaal te draaien.
+- Elke push naar deze branch zet de app live. Voer een migratie dus eerst uit op de database, anders laadt het dashboard niet.

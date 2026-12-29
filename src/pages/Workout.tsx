@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, Flag, Lightbulb, Minus, Plus, Trash2, Trophy, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, Flag, Lightbulb, Plus, Trash2, Trophy, X } from "lucide-react";
 import { useData } from "../lib/store";
 import { navigate } from "../lib/router";
 import { fmt, todayIso } from "../lib/dates";
 import { haptic } from "../lib/hooks";
 import {
-  DEFAULT_REPS, describeSession, fmtKg, isImprovement, metricOf, parseNum, sessionsFor, stepWeight, suggestNext, type Session,
+  DEFAULT_REPS, describeSession, describeTarget, fmtKg, isImprovement, metricOf, parseNum, sessionsFor, stepWeight, suggestNext, templateItems,
+  type Session,
 } from "../lib/fitness";
 import type { Exercise, Workout, WorkoutSet } from "../lib/types";
 import { useToast } from "../components/Toast";
+import { Stepper } from "../components/Stepper";
 
 function useSportHabit() {
   const { habits, setHabitDone } = useData();
@@ -25,42 +27,6 @@ function useSaveSet(workout: Workout) {
     markSport(workout.workout_date);
     return saveSet({ ...set, workout_id: workout.id });
   };
-}
-
-/** Getal-invoer met − / + knoppen (groot genoeg voor zweterige vingers). */
-function Stepper({
-  value, onChange, step, suffix, decimals = false, width = "w-12", full = false, stepper,
-}: {
-  value: string; onChange: (v: string) => void; step: number; suffix?: string; decimals?: boolean; width?: string; full?: boolean;
-  /** eigen stapfunctie, bv. de gewichtsreeks van een machine */
-  stepper?: (current: number | null, dir: 1 | -1) => number;
-}) {
-  const bump = (d: number) => {
-    haptic(6);
-    const n = parseNum(value);
-    const next = stepper ? stepper(n, d > 0 ? 1 : -1) : Math.max(0, Math.round(((n ?? 0) + d) * 100) / 100);
-    onChange(String(next).replace(".", ","));
-  };
-  return (
-    <div className={`flex items-center rounded-xl border border-line bg-surface-2 ${full ? "w-full" : ""}`}>
-      <button type="button" onClick={() => bump(-step)} className="grid h-10 w-8 shrink-0 place-items-center text-muted active:scale-90" aria-label="Minder">
-        <Minus className="size-3.5" />
-      </button>
-      <div className={`relative ${full ? "min-w-0 flex-1" : ""}`}>
-        <input
-          inputMode={decimals ? "decimal" : "numeric"}
-          value={value}
-          onChange={(e) => onChange(e.target.value.replace(decimals ? /[^\d,.]/g : /\D/g, ""))}
-          onFocus={(e) => e.target.select()}
-          className={`${full ? "w-full" : width} bg-transparent py-2 text-center text-[16px] font-semibold tabular outline-none`}
-        />
-        {suffix && <span className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 text-[9px] font-medium uppercase text-faint">{suffix}</span>}
-      </div>
-      <button type="button" onClick={() => bump(step)} className="grid h-10 w-8 shrink-0 place-items-center text-muted active:scale-90" aria-label="Meer">
-        <Plus className="size-3.5" />
-      </button>
-    </div>
-  );
 }
 
 const str = (n: number | null | undefined, dec = false) => (n == null ? "" : dec ? String(Number(n)).replace(".", ",") : String(n));
@@ -117,7 +83,7 @@ function SetRow({ ex, set, index, onSave, onDelete }: { ex: Exercise; set: Worko
   );
 }
 
-function ExerciseBlock({ ex, workout, history }: { ex: Exercise; workout: Workout; history: Session[] }) {
+function ExerciseBlock({ ex, workout, history, target }: { ex: Exercise; workout: Workout; history: Session[]; target?: string }) {
   const { sets, deleteSet } = useData();
   const save = useSaveSet(workout);
   const today = useMemo(() => sets.filter((s) => s.workout_id === workout.id && s.exercise_id === ex.id).sort((a, b) => a.set_no - b.set_no), [sets, workout.id, ex.id]);
@@ -154,6 +120,7 @@ function ExerciseBlock({ ex, workout, history }: { ex: Exercise; workout: Workou
             {ex.name}
             {isPR && <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"><Trophy className="size-3" /> PR</span>}
           </p>
+          {target && <p className="text-xs font-semibold text-accent-3">{target}</p>}
           <p className="truncate text-xs text-muted">{last ? `Vorige: ${describeSession(ex, last.sets)}` : "Nog geen eerdere training"}</p>
         </div>
         <ChevronDown className={`size-4 text-faint transition ${open ? "rotate-180" : ""}`} />
@@ -275,15 +242,15 @@ function WarmupBlock({ workout, options }: { workout: Workout; options: Exercise
 }
 
 export default function WorkoutPage({ id }: { id: string }) {
-  const { workouts, exercises, sets, updateWorkout, deleteWorkout } = useData();
+  const data = useData();
+  const { workouts, exercises, sets, templates, updateWorkout, deleteWorkout } = data;
+  const [showOthers, setShowOthers] = useState(false);
   const toast = useToast();
   const workout = workouts.find((w) => w.id === id);
-  const others = useMemo(() => workouts.filter((w) => w.id !== id), [workouts, id]);
+  const earlier = useMemo(() => workouts.filter((w) => w.id !== id), [workouts, id]);
   const active = exercises.filter((e) => e.active);
   const warmups = active.filter((e) => e.grp === "warmup");
-  const strength = active.filter((e) => e.grp === "kracht");
-  const core = active.filter((e) => e.grp === "core");
-  const histories = useMemo(() => new Map(active.map((e) => [e.id, sessionsFor(e, others, sets)])), [active, others, sets]);
+  const histories = useMemo(() => new Map(active.map((e) => [e.id, sessionsFor(e, earlier, sets)])), [active, earlier, sets]);
 
   if (!workout) {
     return (
@@ -295,6 +262,13 @@ export default function WorkoutPage({ id }: { id: string }) {
   }
   const count = sets.filter((s) => s.workout_id === workout.id).length;
   const isToday = workout.workout_date === todayIso();
+  const template = templates.find((t) => t.id === workout.template_id);
+  const items = template ? templateItems(data, exercises, template.id, workout.plan_date ?? workout.workout_date) : [];
+  const planned = new Set(items.map((i) => i.exercise.id));
+  const logged = new Set(sets.filter((s) => s.workout_id === workout.id).map((s) => s.exercise_id));
+  // bij een sjabloon staan de overige oefeningen ingeklapt, behalve als je er al iets voor hebt gelogd
+  const rest = active.filter((e) => !planned.has(e.id) && e.grp !== "warmup" && e.grp !== "cardio");
+  const others = rest.filter((e) => (template ? showOthers : e.grp !== "thuis") || logged.has(e.id));
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -303,7 +277,7 @@ export default function WorkoutPage({ id }: { id: string }) {
       </button>
       <header className="mb-5 flex items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-[28px] font-bold leading-tight tracking-tight">Training</h1>
+          <h1 className="font-display text-[28px] font-bold leading-tight tracking-tight">{template?.name ?? "Training"}</h1>
           <p className="mt-1 text-sm text-muted first-letter:uppercase">
             {isToday ? "vandaag" : fmt(workout.workout_date, "EEEE d MMMM")} · {count} {count === 1 ? "set" : "sets"}
           </p>
@@ -324,12 +298,21 @@ export default function WorkoutPage({ id }: { id: string }) {
 
       <div className="space-y-3">
         {warmups.length > 0 && <WarmupBlock workout={workout} options={warmups} />}
-        <h2 className="section-title pt-3">Krachttraining</h2>
-        {strength.map((e) => (
-          <ExerciseBlock key={e.id} ex={e} workout={workout} history={histories.get(e.id) ?? []} />
+        {items.length > 0 && <h2 className="section-title pt-3">Oefeningen</h2>}
+        {items.map(({ row, exercise, sets: n }) => (
+          <ExerciseBlock
+            key={row.id} ex={exercise} workout={workout} history={histories.get(exercise.id) ?? []}
+            target={`${n} × ${describeTarget(exercise, row)}${row.note ? ` · ${row.note}` : ""}`}
+          />
         ))}
-        {core.length > 0 && <h2 className="section-title pt-3">Core & conditie</h2>}
-        {core.map((e) => (
+        {!template && <h2 className="section-title pt-3">Krachttraining</h2>}
+        {template && rest.length > 0 && (
+          <button onClick={() => setShowOthers(!showOthers)} className="flex w-full items-center justify-between pt-3 text-left" aria-expanded={showOthers}>
+            <span className="section-title">Andere oefeningen</span>
+            <ChevronDown className={`size-4 text-faint transition ${showOthers ? "rotate-180" : ""}`} />
+          </button>
+        )}
+        {others.map((e) => (
           <ExerciseBlock key={e.id} ex={e} workout={workout} history={histories.get(e.id) ?? []} />
         ))}
       </div>
@@ -345,9 +328,7 @@ export default function WorkoutPage({ id }: { id: string }) {
       >
         <Flag className="size-4" /> Training afronden
       </button>
-      <p className="mt-3 text-center text-xs text-faint">
-        Alles wordt direct opgeslagen. Bij Chin assist telt minder hulpgewicht als vooruitgang.
-      </p>
+      <p className="mt-3 text-center text-xs text-faint">Alles wordt direct opgeslagen.</p>
     </div>
   );
 }

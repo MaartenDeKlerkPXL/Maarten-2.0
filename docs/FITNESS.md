@@ -10,6 +10,10 @@ Alle UI-tekst is Nederlands; gewichten in kg.
 | `src/lib/fitness.ts` | Alle rekenlogica: pushup-schema, gewichtsstappen, voortgangsmaat (e1RM), suggesties voor de volgende training. Geen React. |
 | `src/pages/Fitness.tsx` | Overzichtspagina `#/fitness`: statistieken, warming-up-grafiek, krachtoefeningen met sparkline, recente trainingen, pushup-schema-instellingen. |
 | `src/pages/Workout.tsx` | Eén training `#/fitness/training/<workout-id>`: warming-up-blok + per oefening sets loggen. |
+| `src/components/TrainingPlan.tsx` | Kaart "Volgende training" en `useNextTraining()` (starten/verdergaan). |
+| `src/pages/TrainingSchema.tsx` | `#/fitness/schema` (trainingen, komende weken, vaste dagen) en `#/fitness/schema/<id>` (sjabloon bewerken). |
+| `src/components/Stepper.tsx` | Getal-invoer met − / + knoppen. |
+| `src/lib/fitness.test.ts` | Tests van de rekenlogica (`npm test`). Gebruik verzonnen datums en gewichten: de repo is publiek. |
 | `src/components/PushupCard.tsx` | Pushup-kaart (ook op de voorpagina) + `usePushupPlan()`. |
 | `src/components/Charts.tsx` | `LineChart` / `BarChart` (eigen SVG, geen library). |
 | `src/lib/store.tsx` | Data laden en opslaan (`createWorkout`, `saveSet`, `deleteSet`, `addPushups`, …), optimistisch. |
@@ -21,21 +25,32 @@ Routing is hash-based (`src/lib/router.ts`); `App.tsx` herkent `/fitness/trainin
 
 ## Datamodel (Supabase/Postgres, RLS: alleen eigen rijen)
 
-- **`exercises`**: `name`, `kind`, `grp`, `increment_kg`, `weight_steps numeric[]`, `sort`, `active`.
+- **`exercises`**: `name`, `kind`, `grp`, `increment_kg`, `weight_steps numeric[]`, `instructions`, `sort`, `active`.
   - `kind` bepaalt hoe je logt en wat "beter" is:
     - `weight`: kg × reps (machines, dumbbells)
     - `assist`: hulpgewicht × reps, **minder = beter**
     - `reps`: alleen herhalingen (bv. optrekken)
     - `time`: seconden (bv. planken)
     - `cardio`: tijd + afstand en/of niveau (fiets, loopband, hardlopen, stairs)
-  - `grp`: `warmup` (cardio-keuze bovenaan een training), `kracht`, `core`.
+  - `grp`: `warmup` (cardio-keuze bovenaan een training), `kracht`, `core`, `thuis` (zonder apparaten) en `cardio` (losse cardio: buiten of roeien).
   - `weight_steps`: vaste gewichten op de machine. Is die gezet, dan springen de −/+ knoppen en de suggesties naar het vorige/volgende gewicht in deze reeks. Is hij `null`, dan gaat het met `increment_kg` omhoog/omlaag.
-- **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`).
+- **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`, `kind`, `template_id`, `plan_date`). `plan_date` is de dag volgens het weekschema waar de training bij hoort, ook als je hem eerder of later doet.
 - **`workout_sets`**: `workout_id`, `exercise_id`, `set_no`, `weight_kg`, `reps`, `seconds`, `distance_km`, `level`. Alleen de velden die bij het `kind` horen zijn gevuld; lege invoer wordt `null` (nooit 0, zie `parseNum`).
 - **`pushup_logs`**: losse invoer per dag (`log_date`, `reps`; negatief = correctie). Het dagtotaal is de som.
 - **`settings`** (pushups): `pushup_start_date`, `pushup_start_target`, `pushup_step`, `pushup_goal`, `pushup_current_target`.
 
-Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `auth.users`). De nieuwste versie van die functie staat in de laatste migratie die hem opnieuw aanmaakt (`…_lat_pulldown_steps.sql`).
+Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `auth.users`). De lijst zelf staat op één plek: `fitness_defaults()` in `…_training_plan.sql`.
+
+### Trainingsplan
+
+- **`workout_templates`** (naam, plek, warming-up) en **`template_exercises`** (volgorde, sets, doel in herhalingen of seconden, rust, notitie, geldig van/tot). Leeg doel = zoveel als netjes lukt.
+- **`training_schedule`**: weekdag, sjabloon, uitwijkdag, geldig van/tot.
+- **`training_periods`**: weekdoel en maximum aantal sets per periode, zodat oude weken hun eigen doel houden.
+- **`planned_trainings`**: alleen de **afwijkingen** van het weekschema (verplaatst, extra, overgeslagen), met `original_date` als sleutel.
+
+`occurrences()` rekent hieruit de geplande trainingen uit; er wordt niets vooruit opgeslagen. Of een training **gedaan** is volgt uit de gelogde training (`isDone`): een `workout` met minstens één kracht-, core- of thuisoefening en dezelfde `plan_date`, of zonder `plan_date` op de geplande dag zelf. `nextTraining()` houdt een gemiste training open tot en met de uitwijkdag. Reken met `original` (niet met de verplaatste datum) voor welke oefeningen en hoeveel sets er gelden.
+
+Het eigen schema (sjablonen, dagen, periodes) staat alleen in de database.
 
 ### Huidige oefeningen en stappen
 
@@ -50,14 +65,14 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 
 ## Een training loggen (`Workout.tsx`)
 
-1. Op `#/fitness` start **Start training** een `workout` voor vandaag, of opent de bestaande (**Verder**).
+1. Op `#/fitness` start de kaart **Volgende training** de geplande training (of een losse), of opent de training van vandaag die nog loopt (**Verder**). De oefeningen van het sjabloon staan bovenaan in volgorde; de rest zit onder **Andere oefeningen**.
 2. **Warming-up**: kies fiets/loopband/hardlopen (standaard de laatst gebruikte), vul minuten (standaard 10), km en/of niveau in. Dit is één set met `set_no = 1`, automatisch opgeslagen na 450 ms stilte. Zonder km én niveau wordt niets opgeslagen.
 3. **Krachtoefening**: klap een oefening open, **+ set** voegt een set toe met slimme standaardwaarden:
    - reps = `DEFAULT_REPS` (8) voor `weight`/`assist`/`reps`;
    - gewicht = vorige set van vandaag → anders de suggestie → anders de vorige training → anders het eerste gewicht van de reeks.
    - Invoer gaat met grote −/+ knoppen (`Stepper`); bij een `weight_steps`-reeks volgen die de reeks (`stepWeight`).
 4. De eerste opgeslagen set vinkt automatisch de gewoonte **Sporten** af voor die datum (`useSportHabit`: de gewoonte waarvan de naam `sport` bevat; idempotent via `setHabitDone`).
-5. **Klaar** zet `finished_at` en gaat terug naar het overzicht. Een training verwijderen verwijdert ook de sets.
+5. **Training afronden** zet `finished_at` en gaat terug naar het overzicht. Een training verwijderen verwijdert ook de sets.
 
 ## Voortgang (`fitness.ts` + `Fitness.tsx`)
 
@@ -91,8 +106,8 @@ Progressive overload met een rep-bereik van **8–12** (`REP_LOW`/`REP_HIGH`), g
 
 ## Aanpassen
 
-- **Gewichtsreeks of stapgrootte**: werk de rij live bij (`update public.exercises set weight_steps = '{…}', increment_kg = … where name = '…'`) én leg het vast in een nieuwe migratie die ook `seed_fitness()` opnieuw aanmaakt met dezelfde waarden (zie `…_lat_pulldown_steps.sql` als voorbeeld).
-- **Nieuwe oefening**: insert in `exercises` (met juiste `kind`/`grp`/`sort`) + opnemen in `seed_fitness()`.
+- **Gewichtsreeks of stapgrootte**: werk de rij live bij (`update public.exercises set weight_steps = '{…}', increment_kg = … where name = '…'`) én leg het vast in een nieuwe migratie die ook `fitness_defaults()` opnieuw aanmaakt met dezelfde waarden.
+- **Nieuwe oefening**: insert in `exercises` (met juiste `kind`/`grp`/`sort`) + opnemen in `fitness_defaults()`.
 - **Oefening verbergen** zonder geschiedenis kwijt te raken: `active = false`. Verwijderen gooit via cascade ook de sets weg.
 - Logica wijzigen: houd `fitness.ts` puur (geen React/Supabase), zodat het los te testen is.
 - Persoonlijke data (gelogde trainingen, gewichten) staat alleen in de database, niet in deze publieke repo.

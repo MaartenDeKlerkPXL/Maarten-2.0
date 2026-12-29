@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "./supabase";
 import { addIsoDays, todayIso } from "./dates";
+import { applyOps, enqueue, isNetworkError, readJson, retryable, writeJson, type Op } from "./outbox";
 import { useToast } from "../components/Toast";
 import type {
   Birthday, Category, Countdown, Exercise, Habit, HabitLog, HabitTimer, Inspiration, PlannedTraining, ProjectProgress, ProjectSource,
   ProjectTask, PushupLog, RecurringTodo, ScheduleItem, Settings, TemplateExercise, Todo, TrainingPeriod, TrainingSchedule, WaterLog, Workout,
-  WorkoutSet, WorkoutTemplate,
+  WorkoutExercise, WorkoutSet, WorkoutTemplate,
 } from "./types";
 import { parseTaskText } from "../../supabase/functions/_shared/todoMarkdown.ts";
 
@@ -24,6 +25,7 @@ interface DataState {
   exercises: Exercise[];
   workouts: Workout[];
   sets: WorkoutSet[];
+  workoutExercises: WorkoutExercise[];
   pushups: PushupLog[];
   inspiration: Inspiration[];
   projects: ProjectSource[];
@@ -39,7 +41,7 @@ interface DataState {
 
 const EMPTY: DataState = {
   loading: true, settings: null, categories: [], todos: [], schedule: [], habits: [], habitLogs: [],
-  timers: [], birthdays: [], water: [], recurring: [], exercises: [], workouts: [], sets: [], pushups: [], inspiration: [],
+  timers: [], birthdays: [], water: [], recurring: [], exercises: [], workouts: [], sets: [], workoutExercises: [], pushups: [], inspiration: [],
   projects: [], projectTasks: [], projectProgress: [], countdowns: [],
   templates: [], templateExercises: [], trainingSchedule: [], trainingPeriods: [], plannedTrainings: [],
 };
@@ -48,7 +50,7 @@ type ListKey = Exclude<keyof DataState, "loading" | "settings">;
 const TABLES: Record<ListKey, string> = {
   categories: "categories", todos: "todos", schedule: "schedule_items", habits: "habits", habitLogs: "habit_logs",
   timers: "habit_timers", birthdays: "birthdays", water: "water_logs", recurring: "recurring_todos",
-  exercises: "exercises", workouts: "workouts", sets: "workout_sets", pushups: "pushup_logs", inspiration: "inspiration",
+  exercises: "exercises", workouts: "workouts", sets: "workout_sets", workoutExercises: "workout_exercises", pushups: "pushup_logs", inspiration: "inspiration",
   projects: "project_sources", projectTasks: "project_tasks", projectProgress: "project_progress", countdowns: "countdowns",
   templates: "workout_templates", templateExercises: "template_exercises", trainingSchedule: "training_schedule",
   trainingPeriods: "training_periods", plannedTrainings: "planned_trainings",
@@ -70,6 +72,29 @@ function projectQueries(since: string) {
   ] as const;
 }
 
+/** De database geeft hooguit 1000 rijen per keer; haal de rest in stukken op, anders vallen de nieuwste weg. */
+async function all<T>(query: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }> }): Promise<T[]> {
+  const size = 1000;
+  const rows: T[] = [];
+  for (;;) {
+    const page = await unwrap<T[]>(query().range(rows.length, rows.length + size - 1) as PromiseLike<{ data: T[] | null; error: unknown }>);
+    rows.push(...page);
+    if (page.length < size) return rows;
+  }
+}
+
+/** Zonder geldige sessie vraagt de app gegevens op als onbekende en krijgt hij lege lijsten terug; dat mag niets overschrijven. */
+async function requireSession() {
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) throw new Error("Geen verbinding (network)");
+}
+
+/** Fitnessgegevens die de training nodig heeft om ook zonder bereik te openen. */
+const OFFLINE_KEYS = ["settings", "habits", "habitLogs", "exercises", "workouts", "sets", "workoutExercises", "pushups", "templates", "templateExercises",
+  "trainingSchedule", "trainingPeriods", "plannedTrainings"] as const satisfies readonly (keyof DataState)[];
+const outboxKey = (user: string) => `maarten.wachtrij.${user}`;
+export const snapshotKey = (user: string) => `maarten.fitness.${user}`;
+
 async function loadTrainingPlan() {
   const [templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings] = await Promise.all([
     unwrap<WorkoutTemplate[]>(supabase.from("workout_templates").select("*").order("sort")),
@@ -81,7 +106,7 @@ async function loadTrainingPlan() {
   return { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings };
 }
 
-function useDataStore() {
+function useDataStore(userId: string) {
   const toast = useToast();
   const [state, setState] = useState<DataState>(EMPTY);
   const stateRef = useRef(state);
@@ -93,8 +118,91 @@ function useDataStore() {
     toast.show((e as { message?: string })?.message ?? "Er ging iets mis", "error");
   }, [toast]);
 
+  // ── Wachtrij: trainingen en sets blijven op het toestel staan tot ze verstuurd zijn (zie outbox.ts)
+  const pending = useRef<Op[]>(readJson(outboxKey(userId), []));
+  const journal = useRef<Op[]>([]);
+  const [waiting, setWaiting] = useState(pending.current.length);
+  const sending = useRef<Promise<void> | null>(null);
+  const setPending = useCallback((list: Op[]) => {
+    pending.current = list;
+    writeJson(outboxKey(userId), list.length ? list : null);
+    setWaiting(list.length);
+  }, [userId]);
+
+  const flushRef = useRef<() => void>(() => undefined);
+  const flush = useCallback((): Promise<void> => {
+    let blocked = false;
+    sending.current ??= (async () => {
+      blocked = true;
+      if (pending.current.length) await requireSession();
+      while (pending.current.length) {
+        const op = pending.current[0];
+        const signal = AbortSignal.timeout(15_000);
+        const { error, status } = op.type === "delete"
+          ? await supabase.from(op.table).delete().eq("id", op.id).abortSignal(signal)
+          : await supabase.from(op.table).upsert(op.row!, op.ignoreOn ? { onConflict: op.ignoreOn, ignoreDuplicates: true } : undefined).abortSignal(signal);
+        if (error && retryable(status)) return; // geen bereik: later opnieuw
+        if (error) fail(error);
+        // intussen gewijzigd? dan blijft de nieuwe versie staan voor de volgende ronde
+        setPending(pending.current.filter((o) => o !== op));
+      }
+      blocked = false;
+    })().catch((e) => console.warn("Versturen uitgesteld", e)).finally(() => {
+      sending.current = null;
+      if (!blocked && pending.current.length) flushRef.current();
+    });
+    return sending.current;
+  }, [fail, setPending]);
+
+  flushRef.current = flush;
+
+  const push = useCallback((op: Op) => {
+    journal.current.push(op);
+    setPending(enqueue(pending.current, op));
+    flush();
+  }, [flush, setPending]);
+
+  useEffect(() => {
+    flush();
+    const retry = () => void (pending.current.length && flush());
+    const timer = window.setInterval(retry, 10_000);
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [flush]);
+
+  /** Laat de bewaarde fitnessgegevens zien zolang er niets geladen is. */
+  const showSnapshot = useCallback(() => {
+    if (!stateRef.current.loading) return true;
+    const saved = readJson<Partial<DataState> | null>(snapshotKey(userId), null);
+    if (!saved) return false;
+    setState((s) => {
+      if (!s.loading) return s;
+      const base = { ...s, ...saved, loading: false };
+      const ops = pending.current;
+      return {
+        ...base, workouts: applyOps(base.workouts, "workouts", ops), sets: applyOps(base.sets, "workout_sets", ops),
+        workoutExercises: applyOps(base.workoutExercises, "workout_exercises", ops), habitLogs: applyOps(base.habitLogs, "habit_logs", ops),
+      };
+    });
+    return true;
+  }, [userId]);
+  useEffect(() => {
+    // slecht bereik in de sportschool: niet blijven wachten op het laden
+    if (!window.location.hash.startsWith("#/fitness")) return;
+    const t = window.setTimeout(showSnapshot, 3000);
+    return () => window.clearTimeout(t);
+  }, [showSnapshot]);
+
   const refresh = useCallback(async () => {
     lastLoad.current = Date.now();
+    // ook wat nu onderweg is telt mee: dat kan net na het laden pas in de database staan
+    const before = pending.current;
+    const mark = journal.current.length;
     const since = addIsoDays(todayIso(), -400);
     const q = <T,>(p: PromiseLike<{ data: T | null; error: unknown }>) =>
       Promise.resolve(p).then((r) => {
@@ -102,35 +210,45 @@ function useDataStore() {
         return r.data as T;
       });
     try {
-      const [settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, pushups, inspiration, countdowns, trainingPlan, projects, projectTasks, projectProgress] = await Promise.all([
+      const withOps = <T extends { id: string }>(rows: T[], table: string) => applyOps(rows, table, [...before, ...journal.current.slice(mark)]);
+      await requireSession();
+      const [settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, workoutExercises, pushups, inspiration, countdowns, trainingPlan, projects, projectTasks, projectProgress] = await Promise.all([
         q<Settings>(supabase.from("settings").select("*").maybeSingle()),
         q<Category[]>(supabase.from("categories").select("*").order("sort")),
         q<Todo[]>(supabase.from("todos").select("*").is("archived_at", null).order("due_date", { nullsFirst: false }).limit(2000)),
         q<ScheduleItem[]>(supabase.from("schedule_items").select("*").order("weekday").order("start_time")),
         q<Habit[]>(supabase.from("habits").select("*").order("sort")),
-        q<HabitLog[]>(supabase.from("habit_logs").select("id, habit_id, log_date").gte("log_date", since).limit(5000)),
+        all<HabitLog>(() => supabase.from("habit_logs").select("id, habit_id, log_date").gte("log_date", since).order("log_date").order("id")),
         q<HabitTimer[]>(supabase.from("habit_timers").select("*")),
         q<Birthday[]>(supabase.from("birthdays").select("*").order("month").order("day")),
-        q<WaterLog[]>(supabase.from("water_logs").select("*").gte("log_date", since).order("created_at").limit(10000)),
+        all<WaterLog>(() => supabase.from("water_logs").select("*").gte("log_date", since).order("created_at").order("id")),
         q<RecurringTodo[]>(supabase.from("recurring_todos").select("*").order("created_at")),
         q<Exercise[]>(supabase.from("exercises").select("*").order("sort")),
         q<Workout[]>(supabase.from("workouts").select("*").gte("workout_date", since).order("workout_date").limit(2000)),
-        q<WorkoutSet[]>(supabase.from("workout_sets").select("*").gte("created_at", `${since}T00:00:00Z`).order("created_at").limit(20000)),
-        q<PushupLog[]>(supabase.from("pushup_logs").select("*").gte("log_date", since).order("created_at").limit(10000)),
+        all<WorkoutSet>(() => supabase.from("workout_sets").select("*").gte("created_at", `${since}T00:00:00Z`).order("created_at").order("id")),
+        all<WorkoutExercise>(() => supabase.from("workout_exercises").select("*").gte("created_at", `${since}T00:00:00Z`).order("created_at").order("id")),
+        all<PushupLog>(() => supabase.from("pushup_logs").select("*").gte("log_date", since).order("created_at").order("id")),
         q<Inspiration[]>(supabase.from("inspiration").select("*").order("sotd_date", { ascending: false }).limit(2000)),
         q<Countdown[]>(supabase.from("countdowns").select("*").order("datum")),
         loadTrainingPlan(),
         ...projectQueries(since),
       ] as const);
-      setState({
-        loading: false, settings, categories, todos, schedule, habits, habitLogs, timers, birthdays, water, recurring, exercises, workouts, sets, pushups,
-        inspiration, countdowns, ...trainingPlan, projects: projects as ProjectSource[], projectTasks: projectTasks as ProjectTask[], projectProgress: projectProgress as ProjectProgress[],
-      });
+      const next: DataState = {
+        loading: false, settings, categories, todos, schedule, habits, habitLogs: withOps(habitLogs, "habit_logs"), timers, birthdays, water, recurring, exercises,
+        workouts: withOps(workouts, "workouts"), sets: withOps(sets, "workout_sets"), workoutExercises: withOps(workoutExercises, "workout_exercises"), pushups,
+        inspiration, countdowns, ...trainingPlan, projects: projects as ProjectSource[], projectTasks: projectTasks as ProjectTask[],
+        projectProgress: projectProgress as ProjectProgress[],
+      };
+      setState(next);
+      writeJson(snapshotKey(userId), Object.fromEntries(OFFLINE_KEYS.map((k) => [k, next[k]])));
     } catch (e) {
-      setState((s) => ({ ...s, loading: false }));
-      fail(e);
+      if (!showSnapshot()) setState((s) => ({ ...s, loading: false }));
+      // tijdens een training staat de melding op de pagina zelf, niet over de rusttimer heen
+      if (isNetworkError(e) && window.location.hash.startsWith("#/fitness/training/")) return;
+      if (isNetworkError(e)) toast.show("Geen verbinding. Wat je logt blijft op je telefoon staan.", "error");
+      else fail(e);
     }
-  }, [fail]);
+  }, [fail, toast, userId, showSnapshot]);
 
   useEffect(() => {
     refresh();
@@ -189,6 +307,22 @@ function useDataStore() {
     }
   }, [fail, refresh, setList]);
 
+  /** Als upsert/removeRow, maar via de wachtrij: gaat nooit verloren bij slecht bereik. */
+  const saveQueued = useCallback(<K extends "workouts" | "sets" | "workoutExercises" | "habitLogs">(key: K, row: DataState[K][number], ignoreOn?: string) => {
+    const table = TABLES[key];
+    setState((s) => ({ ...s, [key]: applyOps(s[key] as { id: string }[], table, [{ table, type: "upsert", id: row.id, row: row as unknown as Record<string, unknown> }]) }));
+    push({ table, type: "upsert", id: row.id, row: row as unknown as Record<string, unknown>, ignoreOn });
+    return row;
+  }, [push]);
+  const removeQueued = useCallback((key: "workouts" | "sets" | "workoutExercises", id: string) => {
+    const op: Op = { table: TABLES[key], type: "delete", id };
+    setState((s) => ({
+      ...s, workouts: applyOps(s.workouts, "workouts", [op]), sets: applyOps(s.sets, "workout_sets", [op]),
+      workoutExercises: applyOps(s.workoutExercises, "workout_exercises", [op]),
+    }));
+    push(op);
+  }, [push]);
+
   // ── Todo's
   const addTodo = useCallback((t: NewTodo) => {
     const row = {
@@ -230,13 +364,10 @@ function useDataStore() {
   /** Idempotent afvinken (timer klaar, training gelogd): nooit dubbel, ook niet als de server het al deed. */
   const setHabitDone = useCallback(async (habitId: string, date: string) => {
     if (stateRef.current.habitLogs.some((l) => l.habit_id === habitId && l.log_date === date)) return;
-    const row = { id: crypto.randomUUID(), habit_id: habitId, log_date: date };
-    setList("habitLogs", (l) => [...l, row]);
-    const { error } = await supabase.from("habit_logs").upsert(row, { onConflict: "habit_id,log_date", ignoreDuplicates: true });
-    if (error) fail(error);
-    refreshHabitLogs();
-  }, [fail, setList, refreshHabitLogs]);
-
+    saveQueued("habitLogs", { id: crypto.randomUUID(), habit_id: habitId, log_date: date }, "habit_id,log_date");
+    await flush();
+    if (!pending.current.length) refreshHabitLogs();
+  }, [flush, saveQueued, refreshHabitLogs]);
 
   const startTimer = useCallback((habit: Habit) => {
     const now = Date.now();
@@ -262,23 +393,28 @@ function useDataStore() {
     upsert("pushups", { id: crypto.randomUUID(), log_date: todayIso(), reps, created_at: new Date().toISOString() }), [upsert]);
   const removePushup = useCallback((id: string) => removeRow("pushups", id), [removeRow]);
 
-  // ── Fitness
-  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "kind" | "template_id" | "plan_date">> = {}) =>
-    upsert("workouts", {
+  // ── Fitness (via de wachtrij)
+  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "id" | "kind" | "template_id" | "plan_date">> = {}, plans: WorkoutExercise[] = []) => {
+    const w = saveQueued("workouts", {
       id: crypto.randomUUID(), workout_date: date, notes: null, finished_at: null, created_at: new Date().toISOString(),
       kind: "kracht", template_id: null, plan_date: null, ...extra,
-    }), [upsert]);
-  const updateWorkout = useCallback((id: string, patch: Partial<Workout>) => patchRow("workouts", id, patch), [patchRow]);
-  const deleteWorkout = useCallback(async (id: string) => {
-    setList("sets", (l) => l.filter((x) => x.workout_id !== id));
-    await removeRow("workouts", id);
-  }, [removeRow, setList]);
+    });
+    for (const p of plans) saveQueued("workoutExercises", p);
+    return w as Workout;
+  }, [saveQueued]);
+  const updateWorkout = useCallback((id: string, patch: Partial<Workout>) => {
+    const w = stateRef.current.workouts.find((x) => x.id === id);
+    if (w) saveQueued("workouts", { ...w, ...patch });
+  }, [saveQueued]);
+  const deleteWorkout = useCallback((id: string) => removeQueued("workouts", id), [removeQueued]);
+  const saveWorkoutExercise = useCallback((p: WorkoutExercise) => saveQueued("workoutExercises", p), [saveQueued]);
   const saveSet = useCallback((set: Partial<WorkoutSet> & { workout_id: string; exercise_id: string }) =>
-    upsert("sets", {
+    saveQueued("sets", {
       id: crypto.randomUUID(), set_no: 1, weight_kg: null, reps: null, seconds: null, distance_km: null, level: null,
       created_at: new Date().toISOString(), ...set,
-    } as WorkoutSet), [upsert]);
-  const deleteSet = useCallback((id: string) => removeRow("sets", id), [removeRow]);
+    }), [saveQueued]);
+  const deleteWorkoutExercise = useCallback((id: string) => removeQueued("workoutExercises", id), [removeQueued]);
+  const deleteSet = useCallback((id: string) => removeQueued("sets", id), [removeQueued]);
   const saveExercise = useCallback((e: Partial<Exercise> & { name: string }) =>
     upsert("exercises", { kind: "weight", grp: "kracht", increment_kg: 2.5, active: true, sort: 100, ...e } as Exercise), [upsert]);
 
@@ -473,11 +609,11 @@ function useDataStore() {
   }, [recordProgress, removeRow]);
 
   return {
-    ...state, refresh, reloadTodos,
+    ...state, waiting, refresh, reloadTodos,
     addTodo, updateTodo, toggleTodo, removeTodo,
     toggleHabit, setHabitDone, startTimer, stopTimer, saveHabit, deleteHabit,
     addWater, removeWater, addPushups, removePushup,
-    createWorkout, updateWorkout, deleteWorkout, saveSet, deleteSet, saveExercise,
+    createWorkout, updateWorkout, deleteWorkout, saveWorkoutExercise, deleteWorkoutExercise, saveSet, deleteSet, saveExercise,
     saveTemplate, saveTemplateExercise, deleteTemplateExercise, reorderTemplateExercises,
     saveBirthday, deleteBirthday, saveSchedule, deleteSchedule, saveCategory,
     saveRecurring, deleteRecurring,
@@ -490,8 +626,8 @@ function useDataStore() {
 export type DataStore = ReturnType<typeof useDataStore>;
 const DataContext = createContext<DataStore | null>(null);
 
-export function DataProvider({ children }: { children: ReactNode }) {
-  const store = useDataStore();
+export function DataProvider({ userId, children }: { userId: string; children: ReactNode }) {
+  const store = useDataStore(userId);
   return <DataContext.Provider value={store}>{children}</DataContext.Provider>;
 }
 

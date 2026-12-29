@@ -9,7 +9,11 @@ Alle UI-tekst is Nederlands; gewichten in kg.
 | --- | --- |
 | `src/lib/fitness.ts` | Alle rekenlogica: pushup-schema, gewichtsstappen, voortgangsmaat (e1RM), suggesties voor de volgende training. Geen React. |
 | `src/pages/Fitness.tsx` | Overzichtspagina `#/fitness`: statistieken, warming-up-grafiek, krachtoefeningen met sparkline, recente trainingen, pushup-schema-instellingen. |
-| `src/pages/Workout.tsx` | Eén training `#/fitness/training/<workout-id>`: warming-up-blok + per oefening sets loggen. |
+| `src/pages/Workout.tsx` | Eén training `#/fitness/training/<workout-id>`: voortgang, warming-up, oefeningen op volgorde, rusttimer, Klaar. |
+| `src/components/GuidedWorkout.tsx` | De oefeningen stap voor stap: gewicht met reden, sets afvinken, later doen, vervangen, uitleg. |
+| `src/components/RestTimer.tsx` | Rusttimer (`useRest`, `RestBar`) en scherm aan houden (`useWakeLock`). |
+| `src/components/WarmupBlock.tsx` | Warming-up afvinken. |
+| `src/lib/outbox.ts` | Wachtrij op het toestel, zodat er zonder bereik niets verloren gaat. Puur, met tests. |
 | `src/components/TrainingPlan.tsx` | Kaart "Volgende training" en `useNextTraining()` (starten/verdergaan). |
 | `src/pages/TrainingSchema.tsx` | `#/fitness/schema` (trainingen, komende weken, vaste dagen) en `#/fitness/schema/<id>` (sjabloon bewerken). |
 | `src/components/Stepper.tsx` | Getal-invoer met − / + knoppen. |
@@ -36,6 +40,7 @@ Routing is hash-based (`src/lib/router.ts`); `App.tsx` herkent `/fitness/trainin
   - `weight_steps`: vaste gewichten op de machine. Is die gezet, dan springen de −/+ knoppen en de suggesties naar het vorige/volgende gewicht in deze reeks. Is hij `null`, dan gaat het met `increment_kg` omhoog/omlaag.
 - **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`, `kind`, `template_id`, `plan_date`). `plan_date` is de dag volgens het weekschema waar de training bij hoort, ook als je hem eerder of later doet.
 - **`workout_sets`**: `workout_id`, `exercise_id`, `set_no`, `weight_kg`, `reps`, `seconds`, `distance_km`, `level`. Alleen de velden die bij het `kind` horen zijn gevuld; lege invoer wordt `null` (nooit 0, zie `parseNum`).
+- **`workout_exercises`**: klaargezette oefeningen van één training (volgorde, sets, doel, rust, `replaces_id`, `weight_kg`, `weight_choice`). Telt nergens als gedaan: pas een afgevinkte set komt in `workout_sets`. Trainingen van vóór deze tabel hebben hier geen rijen; de pagina toont dan wat er gelogd is.
 - **`pushup_logs`**: losse invoer per dag (`log_date`, `reps`; negatief = correctie). Het dagtotaal is de som.
 - **`settings`** (pushups): `pushup_start_date`, `pushup_start_target`, `pushup_step`, `pushup_goal`, `pushup_current_target`.
 
@@ -65,14 +70,19 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 
 ## Een training loggen (`Workout.tsx`)
 
-1. Op `#/fitness` start de kaart **Volgende training** de geplande training (of een losse), of opent de training van vandaag die nog loopt (**Verder**). De oefeningen van het sjabloon staan bovenaan in volgorde; de rest zit onder **Andere oefeningen**.
-2. **Warming-up**: kies fiets/loopband/hardlopen (standaard de laatst gebruikte), vul minuten (standaard 10), km en/of niveau in. Dit is één set met `set_no = 1`, automatisch opgeslagen na 450 ms stilte. Zonder km én niveau wordt niets opgeslagen.
-3. **Krachtoefening**: klap een oefening open, **+ set** voegt een set toe met slimme standaardwaarden:
-   - reps = `DEFAULT_REPS` (8) voor `weight`/`assist`/`reps`;
-   - gewicht = vorige set van vandaag → anders de suggestie → anders de vorige training → anders het eerste gewicht van de reeks.
-   - Invoer gaat met grote −/+ knoppen (`Stepper`); bij een `weight_steps`-reeks volgen die de reeks (`stepWeight`).
-4. De eerste opgeslagen set vinkt automatisch de gewoonte **Sporten** af voor die datum (`useSportHabit`: de gewoonte waarvan de naam `sport` bevat; idempotent via `setHabitDone`).
-5. **Training afronden** zet `finished_at` en gaat terug naar het overzicht. Een training verwijderen verwijdert ook de sets.
+1. Op `#/fitness` start de kaart **Volgende training** de geplande training (of een losse), of opent de training van vandaag die nog loopt (**Verder**). Bij het starten worden de oefeningen van het sjabloon gekopieerd naar `workout_exercises` (`plansFromTemplate`); het sjabloon later wijzigen verandert deze training dus niet.
+2. **Warming-up**: kies de soort en tik op het rondje. Minuten zijn genoeg; km en niveau mogen erbij. Eén set met `set_no = 1`.
+3. **Oefeningen**: de eerste die niet af is staat open. Je ziet het gewicht met een korte reden, en de sets met een voorstel voor de herhalingen. Afvinken bewaart de set en start de rusttimer. Een afgevinkte set blijft aan te passen of ongedaan te maken.
+   - **Gewicht aanpassen**: wijkt het af van het advies, dan vraagt de app **Alleen vandaag** (`vandaag`) of **Vanaf nu** (`vanaf_nu`). Niets gekozen telt als een gewone training.
+   - **Later doen** zet de oefening achteraan, **Vervangen** wisselt hem voor vandaag, **Vandaag niet doen** haalt hem weg. Het sjabloon blijft gelijk.
+   - De uitleg klap je dicht als je hem kent; dat onthoudt het toestel.
+4. **Klaar** zet `finished_at`, en vinkt de gewoonte **Sporten** af als er minstens één kracht-, core- of thuisoefening gelogd is (`strengthWorkouts`; de gewoonte waarvan de naam `sport` bevat).
+
+**Rusttimer**: bewaart de eindtijd op het toestel en klopt dus na het herladen. Een vergrendelde iPhone laat geen geluid of trilling toe; daarom blijft het scherm tijdens de training aan.
+
+**Zonder bereik**: `workouts`, `workout_sets`, `workout_exercises` en het afvinken van een gewoonte lopen via de wachtrij (`saveQueued`/`removeQueued` in de store). Elke wijziging staat eerst in `localStorage` en wordt daarna in volgorde verstuurd: meteen, elke 10 seconden en zodra er weer bereik is. Na elke keer laden bewaart de store ook een kopie van de fitnessgegevens, zodat de pagina offline opent.
+
+**Meer dan 1000 rijen**: Supabase geeft er standaard hooguit 1000 per keer terug. Gebruik `all()` in de store voor tabellen die blijven groeien.
 
 ## Voortgang (`fitness.ts` + `Fitness.tsx`)
 
@@ -85,13 +95,16 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 - Overzicht: sparkline per oefening, **Delta** van eerste naar laatste sessie (voor `weight`/`assist` het verschil in topgewicht in kg), aantal PR's in 30 dagen, trainingen in 30 dagen, en een **weekstreak** (`trainingWeekStreak`: weken achter elkaar waarin het weekdoel van de gewoonte Sporten gehaald is).
 - Tik op een oefening voor het detailblad: grafiek, beste prestatie en alle sessies.
 
-## Suggestie voor de volgende keer (`suggestNext`)
+## Gewichtsadvies (`advise` + `suggestNext`)
 
-Progressive overload met een rep-bereik van **8–12** (`REP_LOW`/`REP_HIGH`), gebaseerd op de vorige sessie:
+`advise(ex, history, range, today)` geeft gewicht of doel plus een korte reden. Het bereik komt uit de training (`target_low`/`target_high`), anders 8–12.
 
-- `weight`: alle sets ≥ 12 reps → **zwaarder** (volgende stap op de reeks of + `increment_kg`), weer bij 8 reps beginnen. Al op het hoogste gewicht van de reeks → meer herhalingen. Een set onder de 8 → zelfde gewicht, eerst 8+ halen. Anders: zelfde gewicht, +1 rep per set.
-- `assist`: alle sets ≥ 12 → minder hulp (− `increment_kg`), anders +1 rep.
-- `reps`: beste set + 1. `time`: beste tijd + 10 s. `cardio`: + 0,1 km in dezelfde tijd, of niveau + 1.
+- **Geen geschiedenis**: geen gewicht verzinnen, maar uitleggen hoe je er een zoekt.
+- **Zwaarder**: alle geplande sets gedaan en overal de bovengrens gehaald → volgende stap op de reeks of + `increment_kg`.
+- **Gelijk**: anders zelfde gewicht en één herhaling meer dan je zwakste set.
+- **Eén stap lichter**: oefening langer dan 14 dagen niet gedaan (`BREAK_DAYS`), of twee keer achter elkaar de ondergrens niet gehaald. Nooit twee stappen tegelijk.
+- **Alleen vandaag** telt niet mee voor het advies, wel voor grafieken, PR's en hoe lang geleden het was. **Vanaf nu** maakt het gekozen gewicht het nieuwe werkgewicht (`workWeight`).
+- `reps` zonder vast doel: beste set + 1. `time`: zwakste set + 5 seconden. Na een lange pauze: herhaal wat je haalde.
 
 ## Pushups (`pushupPlan`)
 

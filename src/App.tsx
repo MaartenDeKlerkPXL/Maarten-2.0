@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { CalendarDays, Dumbbell, FolderKanban, Home, ListTodo, Loader2, Menu, Plus, Sparkles, Target } from "lucide-react";
-import { supabase } from "./lib/supabase";
-import { DataProvider, useData } from "./lib/store";
+import { storedSession, supabase } from "./lib/supabase";
+import { DataProvider, snapshotKey, useData } from "./lib/store";
 import { navigate, usePath } from "./lib/router";
 import { refreshPushSubscription } from "./lib/push";
 import { EditorProvider, useEditor } from "./components/EditorContext";
@@ -208,18 +208,26 @@ function Shell() {
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [session, setSession] = useState<Session | null | undefined>(() => storedSession() ?? undefined);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    // leeg zonder bereik betekent niet uitgelogd: dan geldt de sessie op het toestel
+    supabase.auth.getSession().then(({ data }) => setSession(data.session ?? storedSession()));
+    let user = storedSession()?.user.id ?? "";
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      // na uitloggen geen trainingsgegevens op het toestel achterlaten
+      if (event === "SIGNED_OUT" && user) localStorage.removeItem(snapshotKey(user));
+      const next = s ?? (event === "SIGNED_OUT" ? null : storedSession());
+      user = next?.user.id ?? "";
+      setSession(next);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
   if (session === undefined) return <Spinner />;
   if (!session) return <Login />;
   return (
-    <DataProvider key={session.user.id}>
+    <DataProvider key={session.user.id} userId={session.user.id}>
       <EditorProvider>
         <Shell />
       </EditorProvider>

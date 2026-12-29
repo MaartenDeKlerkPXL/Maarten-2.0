@@ -1,6 +1,7 @@
 import { addIsoDays, daysBetween, iso, isoDow, parseIso, weekStart } from "./dates";
 import type {
-  Exercise, PlannedTraining, PushupLog, Settings, TemplateExercise, TrainingPeriod, TrainingSchedule, Workout, WorkoutSet, WorkoutTemplate,
+  Exercise, PlannedTraining, PushupLog, Settings, TemplateExercise, TrainingPeriod, TrainingSchedule, Workout, WorkoutExercise, WorkoutSet,
+  WorkoutTemplate,
 } from "./types";
 
 // ───────────── Pushups: rustig opbouwen naar het doel ─────────────
@@ -56,7 +57,6 @@ export const parseNum = (v: string) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export const DEFAULT_REPS = 8;
 
 /** Volgend/vorig gewicht: op de gewichtsreeks van de machine, anders ± increment. */
 export function stepWeight(ex: Exercise, current: number | null, dir: 1 | -1): number {
@@ -91,6 +91,8 @@ export interface Session {
   metric: number | null;
   best: WorkoutSet | null;
   volume: number;
+  /** klaargezette oefening van die dag (doel en gekozen gewicht); ontbreekt bij losse en oudere trainingen */
+  plan?: WorkoutExercise;
 }
 
 export function metricOf(ex: Exercise, sets: WorkoutSet[]): { metric: number | null; best: WorkoutSet | null } {
@@ -123,7 +125,8 @@ export function metricOf(ex: Exercise, sets: WorkoutSet[]): { metric: number | n
   }
 }
 
-export function sessionsFor(ex: Exercise, workouts: Workout[], sets: WorkoutSet[]): Session[] {
+export function sessionsFor(ex: Exercise, workouts: Workout[], sets: WorkoutSet[], plans: WorkoutExercise[] = []): Session[] {
+  const planOf = new Map(plans.filter((p) => p.exercise_id === ex.id).map((p) => [p.workout_id, p]));
   const byWorkout = new Map<string, WorkoutSet[]>();
   for (const s of sets) {
     if (s.exercise_id !== ex.id) continue;
@@ -137,7 +140,7 @@ export function sessionsFor(ex: Exercise, workouts: Workout[], sets: WorkoutSet[
       const ss = byWorkout.get(w.id)!.sort((a, b) => a.set_no - b.set_no);
       const { metric, best } = metricOf(ex, ss);
       const volume = ss.reduce((n, s) => n + (s.weight_kg ?? 0) * (s.reps ?? 0), 0);
-      return { workout: w, date: w.workout_date, sets: ss, metric, best, volume };
+      return { workout: w, date: w.workout_date, sets: ss, metric, best, volume, plan: planOf.get(w.id) };
     })
     .filter((s) => s.metric != null)
     .sort((a, b) => a.date.localeCompare(b.date) || a.workout.created_at.localeCompare(b.workout.created_at));
@@ -185,48 +188,125 @@ export function describeSession(ex: Exercise, sets: WorkoutSet[]): string {
 export const REP_LOW = 8;
 export const REP_HIGH = 12;
 
+export interface Range {
+  low: number | null;
+  high: number | null;
+}
+
 export interface Suggestion {
   text: string;
+  /** korte reden, los van het gewicht of doel zelf */
+  reason: string;
   weight?: number | null;
   reps?: number | null;
   seconds?: number | null;
 }
 
+/** Werkgewicht van een sessie: het gewicht dat je "vanaf nu" koos, anders het zwaarste (bij hulp: het lichtste). */
+export function workWeight(ex: Exercise, s: Session): number {
+  if (s.plan?.weight_choice === "vanaf_nu" && s.plan.weight_kg != null) return Number(s.plan.weight_kg);
+  const all = s.sets.map((x) => Number(x.weight_kg ?? 0));
+  return ex.kind === "assist" ? Math.min(...all) : Math.max(...all);
+}
+
+/** De sets op het werkgewicht; daarop beoordelen we of het ging. */
+function workSets(ex: Exercise, s: Session): WorkoutSet[] {
+  const w = workWeight(ex, s);
+  const at = s.sets.filter((x) => Number(x.weight_kg ?? 0) === w);
+  return at.length ? at : s.sets;
+}
+
+const failed = (ex: Exercise, s: Session, low: number) => workSets(ex, s).some((x) => (x.reps ?? 0) < low);
+
 /** Progressive overload: wat probeer je vandaag? */
-export function suggestNext(ex: Exercise, last: Session | undefined): Suggestion | null {
+export function suggestNext(ex: Exercise, last: Session | undefined, range: Range = { low: REP_LOW, high: REP_HIGH }): Suggestion | null {
   if (!last) return null;
-  const sets = last.sets;
-  const topWeight = ex.kind === "assist"
-    ? Math.min(...sets.map((s) => s.weight_kg ?? 0))
-    : Math.max(...sets.map((s) => s.weight_kg ?? 0));
-  const allHigh = sets.every((s) => (s.reps ?? 0) >= REP_HIGH);
-  const anyLow = sets.some((s) => (s.reps ?? 0) < REP_LOW);
+  const low = range.low ?? REP_LOW;
+  const high = range.high ?? REP_HIGH;
+  const sets = workSets(ex, last);
+  const top = workWeight(ex, last);
+  // alle geplande sets gedaan én vol: pas dan een stap verder
+  const complete = !last.plan || last.sets.length >= last.plan.sets;
+  const allHigh = complete && sets.every((s) => (s.reps ?? 0) >= high);
+  const worst = Math.min(...sets.map((s) => s.reps ?? 0));
   const inc = Number(ex.increment_kg) || 2.5;
+  const before = `Vorige keer ${describeSession(ex, last.sets)}.`;
   switch (ex.kind) {
     case "weight": {
-      const heavier = stepWeight(ex, topWeight, 1);
-      if (allHigh && heavier > topWeight) return { text: `Zwaarder: ${fmtKg(heavier)} kg × ${REP_LOW}–${REP_HIGH}`, weight: heavier, reps: REP_LOW };
-      if (allHigh) return { text: `${fmtKg(topWeight)} kg is het maximum: probeer meer herhalingen`, weight: topWeight, reps: REP_HIGH };
-      if (anyLow) return { text: `Blijf op ${fmtKg(topWeight)} kg en haal ${REP_LOW}+ herhalingen`, weight: topWeight, reps: REP_LOW };
-      return { text: `${fmtKg(topWeight)} kg: probeer +1 herhaling per set`, weight: topWeight, reps: Math.min(REP_HIGH, (last.best?.reps ?? REP_LOW) + 1) };
+      const heavier = stepWeight(ex, top, 1);
+      if (allHigh && heavier > top) {
+        return { text: `Zwaarder: ${fmtKg(heavier)} kg × ${low}–${high}`, reason: `Vorige keer haalde je alle sets van ${high} op ${fmtKg(top)} kg.`, weight: heavier, reps: low };
+      }
+      if (allHigh) return { text: `${fmtKg(top)} kg is het maximum: probeer meer herhalingen`, reason: "Dit is het zwaarste gewicht. Probeer meer herhalingen.", weight: top, reps: high };
+      if (worst >= high) return { text: `Blijf op ${fmtKg(top)} kg en doe alle sets`, reason: `Vorige keer deed je ${last.sets.length} van de ${last.plan!.sets} sets. Eerst alle sets op ${fmtKg(top)} kg.`, weight: top, reps: high };
+      if (worst < low) return { text: `Blijf op ${fmtKg(top)} kg en haal ${low}+ herhalingen`, reason: `Vorige keer haalde je niet elke set ${low}. Eerst overal ${low} herhalingen.`, weight: top, reps: low };
+      return { text: `${fmtKg(top)} kg: probeer +1 herhaling per set`, reason: `${before} Probeer 1 herhaling meer.`, weight: top, reps: Math.min(high, worst + 1) };
     }
-    case "assist":
-      if (allHigh) return { text: `Minder hulp: ${fmtKg(Math.max(0, topWeight - inc))} kg × ${REP_LOW}–${REP_HIGH}`, weight: Math.max(0, topWeight - inc), reps: REP_LOW };
-      return { text: `${fmtKg(topWeight)} kg hulp: probeer +1 herhaling per set`, weight: topWeight, reps: Math.min(REP_HIGH, (last.best?.reps ?? REP_LOW) + 1) };
-    case "reps":
-      return { text: `Doel: ${(last.best?.reps ?? 0) + 1} herhalingen in je beste set`, reps: (last.best?.reps ?? 0) + 1 };
-    case "time":
-      return { text: `Doel: ${fmtDuration((last.best?.seconds ?? 0) + 10)} volhouden`, seconds: (last.best?.seconds ?? 0) + 10 };
+    case "assist": {
+      const less = Math.max(0, top - inc);
+      if (allHigh) return { text: `Minder hulp: ${fmtKg(less)} kg × ${low}–${high}`, reason: `Vorige keer haalde je alle sets van ${high}. Nu met minder hulp.`, weight: less, reps: low };
+      return { text: `${fmtKg(top)} kg hulp: probeer +1 herhaling per set`, reason: `${before} Probeer 1 herhaling meer.`, weight: top, reps: Math.min(high, worst + 1) };
+    }
+    case "reps": {
+      // zonder vast doel (bv. push-ups): beste set + 1. Met doel: rustig naar de bovengrens.
+      const goal = range.high == null ? (last.best?.reps ?? 0) + 1 : Math.max(low, Math.min(high, worst + 1));
+      if (range.high != null && worst >= high) return { text: `Doel gehaald: houd ${high} herhalingen vast`, reason: `Vorige keer haalde je overal ${high}. Houd dit netjes vast.`, reps: high };
+      return { text: `Doel: ${goal} herhalingen`, reason: before, reps: goal };
+    }
+    case "time": {
+      const goal = Math.min(...last.sets.map((s) => s.seconds ?? 0)) + 5;
+      return { text: `Doel: ${fmtDuration(goal)} volhouden`, reason: `${before} Probeer 5 seconden langer.`, seconds: goal };
+    }
     case "cardio": {
       const b = last.best;
       if (b?.distance_km && b.seconds) {
         const goal = Math.round((b.distance_km + 0.1) * 10) / 10;
-        return { text: `Doel: ${fmtKg(goal)} km in ${fmtDuration(b.seconds)}`, seconds: b.seconds };
+        return { text: `Doel: ${fmtKg(goal)} km in ${fmtDuration(b.seconds)}`, reason: before, seconds: b.seconds };
       }
-      if (b?.level) return { text: `Doel: niveau ${b.level + 1} of langer volhouden`, seconds: b.seconds };
+      if (b?.level) return { text: `Doel: niveau ${b.level + 1} of langer volhouden`, reason: before, seconds: b.seconds };
       return null;
     }
   }
+}
+
+export const BREAK_DAYS = 14;
+const FIRST_TIME = "Begin licht en zoek een gewicht waarmee je 10 herhalingen haalt en er nog 2 over hebt.";
+
+/**
+ * Advies voor vandaag: suggestNext plus de regels om terug te schakelen.
+ * Eén stap lichter na een pauze van meer dan 14 dagen, of als je twee keer achter elkaar de ondergrens niet haalde.
+ * Sessies met een gewicht voor "alleen vandaag" tellen niet mee voor het gewicht, wel voor hoe lang geleden het was.
+ */
+export function advise(ex: Exercise, history: Session[], range: Range, today: string): Suggestion {
+  const counted = history.filter((s) => s.plan?.weight_choice !== "vandaag");
+  const last = counted[counted.length - 1];
+  const prev = counted[counted.length - 2];
+  const low = range.low ?? REP_LOW;
+  if (!last) {
+    if (ex.kind === "weight" || ex.kind === "assist") return { text: FIRST_TIME, reason: FIRST_TIME, weight: null, reps: 10 };
+    if (ex.kind === "time") return { text: "Eerste keer", reason: "Eerste keer: begin rustig en stop als je houding verslapt.", seconds: range.low ?? 20 };
+    if (ex.kind === "reps") return { text: "Eerste keer", reason: "Eerste keer: stop als je er nog ongeveer 2 goed zou kunnen.", reps: range.low ?? REP_LOW };
+    return { text: "Eerste keer", reason: "Eerste keer: kies een rustig tempo.", seconds: 600 };
+  }
+  const next = suggestNext(ex, last, range) ?? { text: "", reason: `Vorige keer ${describeSession(ex, last.sets)}.`, seconds: last.best?.seconds ?? null };
+  const pause = daysBetween(history[history.length - 1].date, today);
+  const long = pause > BREAK_DAYS;
+
+  if (ex.kind === "weight" || ex.kind === "assist") {
+    const top = workWeight(ex, last);
+    const stuck = !!prev && failed(ex, last, low) && failed(ex, prev, low) && (ex.kind === "assist" ? workWeight(ex, prev) >= top : workWeight(ex, prev) <= top);
+    if (!long && !stuck) return next;
+    const lighter = ex.kind === "assist" ? top + (Number(ex.increment_kg) || 2.5) : stepWeight(ex, top, -1);
+    const why = long ? `Je deed dit ${pause} dagen niet` : `Twee keer achter elkaar haalde je de ${low} niet`;
+    const reason = lighter === top ? `${why}. Dit is al het lichtste gewicht: doe het rustig aan.` : `${why}, dus één stap lichter dan ${fmtKg(top)} kg.`;
+    return { text: `${fmtKg(lighter)} kg × ${low}`, reason, weight: lighter, reps: low };
+  }
+  if (!long) return next;
+  // zonder gewicht: na een pauze herhalen in plaats van ophogen
+  const reason = `Je deed dit ${pause} dagen niet. Herhaal wat je toen haalde.`;
+  if (ex.kind === "time") return { ...next, reason, seconds: Math.min(...last.sets.map((s) => s.seconds ?? 0)) };
+  if (ex.kind === "reps") return { ...next, reason, reps: Math.max(1, Math.min(...last.sets.map((s) => s.reps ?? 0))) };
+  return { ...next, reason };
 }
 
 export function weekKey(date: string) {
@@ -356,3 +436,32 @@ export function describeTarget(ex: Exercise, row: Pick<TemplateExercise, "target
   if (lo == null || hi == null) return "max";
   return `${lo === hi ? lo : `${lo}–${hi}`}${ex.kind === "time" ? " sec" : ""}`;
 }
+
+// ───────────── Tijdens een training ─────────────
+export interface Step {
+  plan: WorkoutExercise;
+  exercise: Exercise;
+  /** afgevinkte sets, op volgorde */
+  done: WorkoutSet[];
+  complete: boolean;
+}
+
+/** De klaargezette oefeningen van een training met wat er al is afgevinkt. */
+export function workoutSteps(plans: WorkoutExercise[], exercises: Exercise[], sets: WorkoutSet[], workoutId: string): Step[] {
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  return plans
+    .filter((p) => p.workout_id === workoutId && byId.has(p.exercise_id))
+    .sort((a, b) => a.sort - b.sort)
+    .map((plan) => {
+      const done = sets.filter((s) => s.workout_id === workoutId && s.exercise_id === plan.exercise_id).sort((a, b) => a.set_no - b.set_no);
+      return { plan, exercise: byId.get(plan.exercise_id)!, done, complete: done.length >= plan.sets };
+    });
+}
+
+/** Sjabloon → klaargezette oefeningen voor deze training. */
+export const plansFromTemplate = (items: TemplateItem[], workoutId: string, now: string, newId: () => string): WorkoutExercise[] =>
+  items.map(({ row, exercise, sets }, i) => ({
+    id: newId(), workout_id: workoutId, exercise_id: exercise.id, replaces_id: null, sort: i + 1, sets,
+    target_low: row.target_low, target_high: row.target_high, rest_seconds: row.rest_seconds, note: row.note,
+    weight_kg: null, weight_choice: null, created_at: now,
+  }));

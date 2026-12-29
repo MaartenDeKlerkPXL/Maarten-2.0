@@ -154,6 +154,24 @@ export interface Workout {
   plan_date: string | null;
 }
 
+/** Klaargezette oefening in een training. Telt pas mee als er sets zijn afgevinkt (workout_sets). */
+export interface WorkoutExercise {
+  id: string;
+  workout_id: string;
+  exercise_id: string;
+  replaces_id: string | null;
+  sort: number;
+  sets: number;
+  target_low: number | null;
+  target_high: number | null;
+  rest_seconds: number;
+  note: string | null;
+  /** zelf aangepast gewicht; null = het advies */
+  weight_kg: number | null;
+  weight_choice: "vandaag" | "vanaf_nu" | null;
+  created_at: string;
+}
+
 export interface WorkoutTemplate {
   id: string;
   name: string;

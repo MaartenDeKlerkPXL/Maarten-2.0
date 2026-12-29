@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  describeTarget, isDone, metricOf, nextTraining, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
-  suggestNext, sessionsFor, templateItems, trainingWeekStreak, type TrainingPlan,
+  advise, describeTarget, isDone, metricOf, nextTraining, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
+  suggestNext, sessionsFor, templateItems, trainingWeekStreak, workoutSteps, type TrainingPlan,
 } from "./fitness";
-import type { Exercise, Settings, TemplateExercise, Workout, WorkoutSet, WorkoutTemplate } from "./types";
+import type { Exercise, Settings, TemplateExercise, Workout, WorkoutExercise, WorkoutSet, WorkoutTemplate } from "./types";
 
 // Verzonnen schema en datums (7 januari 2030 is een maandag).
 const exercise = (o: Partial<Exercise>): Exercise => ({
@@ -141,5 +141,80 @@ describe("bestaand gedrag", () => {
     const logs = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String(i), log_date: `2030-01-0${7 + i}`.replace("010", "10").replace("011", "11"), reps: 10, created_at: "" }));
     expect(pushupPlan(s, logs(4), "2030-01-14").target).toBe(10);
     expect(pushupPlan(s, logs(5), "2030-01-14").target).toBe(15);
+  });
+});
+
+describe("gewichtsadvies", () => {
+  const stack = exercise({ weight_steps: [10, 20, 35, 40] });
+  const range = { low: 8, high: 12 };
+  type Log = [date: string, sets: [kg: number, reps: number][], plan?: Partial<WorkoutExercise>];
+  const planned = (o: Partial<WorkoutExercise>): WorkoutExercise => ({
+    id: "p", workout_id: "w", exercise_id: "press", replaces_id: null, sort: 1, sets: 2, target_low: 8, target_high: 12, rest_seconds: 90, note: null,
+    weight_kg: null, weight_choice: null, created_at: "", ...o,
+  });
+  const history = (logs: Log[], ex = stack) =>
+    sessionsFor(ex, logs.map(([d]) => workout(d)), logs.flatMap(([d, sets]) => sets.map(([weight_kg, reps], i) => set({ workout_id: d, set_no: i + 1, weight_kg, reps }))),
+      logs.flatMap(([d, , p]) => (p ? [planned({ workout_id: d, ...p })] : [])));
+  const advice = (logs: Log[], today = "2030-01-20", ex = stack) => advise(ex, history(logs, ex), range, today);
+
+  it("verzint geen gewicht zonder geschiedenis", () => {
+    expect(advice([])).toMatchObject({ weight: null, reason: expect.stringContaining("Begin licht") });
+  });
+  it("gaat een stap zwaarder als alle sets vol zijn, met reden", () => {
+    expect(advice([["2030-01-14", [[20, 12], [20, 12]]]])).toMatchObject({ weight: 35, reps: 8, reason: "Vorige keer haalde je alle sets van 12 op 20 kg." });
+  });
+  it("gaat niet zwaarder als er geplande sets ontbraken", () => {
+    expect(advice([["2030-01-14", [[20, 12]], { sets: 3 }]])).toMatchObject({ weight: 20, reps: 12, reason: expect.stringContaining("1 van de 3 sets") });
+  });
+  it("vraagt op hetzelfde gewicht één herhaling meer dan de zwakste set", () => {
+    expect(advice([["2030-01-14", [[20, 11], [20, 9]]]])).toMatchObject({ weight: 20, reps: 10 });
+  });
+  it("blijft staan op het zwaarste gewicht", () => {
+    expect(advice([["2030-01-14", [[40, 12], [40, 12]]]])).toMatchObject({ weight: 40, reps: 12 });
+  });
+  it("blijft na één keer tekortkomen, en gaat na twee keer een stap lichter", () => {
+    expect(advice([["2030-01-14", [[35, 8], [35, 6]]]])).toMatchObject({ weight: 35, reps: 8 });
+    expect(advice([["2030-01-10", [[35, 7], [35, 6]]], ["2030-01-14", [[35, 8], [35, 6]]]])).toMatchObject({ weight: 20, reason: expect.stringContaining("Twee keer achter elkaar") });
+  });
+  it("zakt niet meteen nog een stap na één tegenvaller op het lichtere gewicht", () => {
+    expect(advice([["2030-01-06", [[40, 6]]], ["2030-01-10", [[35, 6]]]]).weight).toBe(35);
+  });
+  it("gaat na meer dan 14 dagen één stap lichter, niet bij precies 14", () => {
+    const logs: Log[] = [["2030-01-01", [[35, 12], [35, 12]]]];
+    expect(advice(logs, "2030-01-15").weight).toBe(40);
+    expect(advice(logs, "2030-01-16")).toMatchObject({ weight: 20, reason: expect.stringContaining("15 dagen niet") });
+  });
+  it("zakt nooit twee stappen tegelijk en niet onder het lichtste gewicht", () => {
+    expect(advice([["2030-01-01", [[35, 6]]], ["2030-01-04", [[35, 6]]]], "2030-02-20").weight).toBe(20);
+    expect(advice([["2030-01-01", [[10, 6]]]], "2030-02-20")).toMatchObject({ weight: 10, reason: expect.stringContaining("al het lichtste") });
+  });
+  it("laat 'alleen vandaag' buiten het advies, maar telt het wel als gedaan", () => {
+    const logs: Log[] = [["2030-01-01", [[20, 9], [20, 9]]], ["2030-01-12", [[35, 12], [35, 12]], { weight_kg: 35, weight_choice: "vandaag" }]];
+    expect(advice(logs, "2030-01-18")).toMatchObject({ weight: 20, reps: 10 });
+  });
+  it("gaat bij 'vanaf nu' verder vanaf het gekozen gewicht, ook als je begon met zwaarder", () => {
+    expect(advice([["2030-01-14", [[35, 6], [20, 10], [20, 10]], { sets: 3, weight_kg: 20, weight_choice: "vanaf_nu" }]])).toMatchObject({ weight: 20, reps: 11 });
+  });
+  it("gebruikt increment_kg zonder gewichtsreeks", () => {
+    const free = exercise({ increment_kg: 2 });
+    expect(advice([["2030-01-14", [[10, 12], [10, 12]]]], "2030-01-20", free).weight).toBe(12);
+    expect(advice([["2030-01-01", [[10, 12]]]], "2030-02-20", free).weight).toBe(8);
+  });
+  it("bouwt tijd en herhalingen rustig op", () => {
+    const plank = exercise({ kind: "time" });
+    const t = (seconds: number[]) => sessionsFor(plank, [workout("2030-01-14")], seconds.map((x, i) => set({ workout_id: "2030-01-14", set_no: i + 1, seconds: x })));
+    expect(advise(plank, [], { low: 20, high: 30 }, "2030-01-20").seconds).toBe(20);
+    expect(advise(plank, t([30, 25]), { low: 20, high: 30 }, "2030-01-20").seconds).toBe(30);
+    expect(advise(plank, t([30, 25]), { low: 20, high: 30 }, "2030-02-20").seconds).toBe(25);
+    const body = exercise({ kind: "reps" });
+    const r = (reps: number[]) => sessionsFor(body, [workout("2030-01-14")], reps.map((x, i) => set({ workout_id: "2030-01-14", set_no: i + 1, reps: x })));
+    expect(advise(body, r([12, 10]), { low: 10, high: 12 }, "2030-01-20").reps).toBe(11);
+    expect(advise(body, r([12, 12]), { low: 10, high: 12 }, "2030-01-20").reps).toBe(12);
+    expect(advise(body, r([14, 11]), { low: null, high: null }, "2030-01-20").reps).toBe(15);
+  });
+  it("telt alleen afgevinkte sets", () => {
+    const plans = [planned({ id: "b", exercise_id: "curl", sort: 2 }), planned({ id: "a", sort: 1 })];
+    const steps = workoutSteps(plans, [stack, exercise({ id: "curl" })], [set({ workout_id: "w", reps: 8 })], "w");
+    expect(steps.map((s) => [s.plan.id, s.done.length, s.complete])).toEqual([["a", 1, false], ["b", 0, false]]);
   });
 });

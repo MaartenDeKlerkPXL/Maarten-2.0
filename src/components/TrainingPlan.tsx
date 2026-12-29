@@ -3,7 +3,7 @@ import { CalendarClock, CalendarDays, Dumbbell, House, Play } from "lucide-react
 import { useData } from "../lib/store";
 import { useToday } from "../lib/hooks";
 import { fmt, relativeDay } from "../lib/dates";
-import { describeTarget, nextTraining, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
+import { describeTarget, nextTraining, plansFromTemplate, strengthWorkouts, templateItems, type Occurrence, type TemplateItem } from "../lib/fitness";
 import { navigate } from "../lib/router";
 import type { WorkoutTemplate } from "../lib/types";
 
@@ -20,9 +20,13 @@ export function useNextTraining() {
   const running = [...workouts].reverse().find((w) => w.workout_date === today && !w.finished_at && (w.kind === "kracht" || w.kind === "thuis"));
 
   /** Ga verder met de training van vandaag, of begin de geplande (of een losse) training. */
-  const start = async (o: Occurrence | null) => {
-    const w = running ?? (await createWorkout(today, o ? { template_id: o.template.id, plan_date: o.original, kind: o.template.place === "thuis" ? "thuis" : "kracht" } : {}));
-    navigate(`/fitness/training/${w.id}`);
+  const start = (o: Occurrence | null) => {
+    if (running) return navigate(`/fitness/training/${running.id}`);
+    const id = crypto.randomUUID();
+    const extra = o ? { template_id: o.template.id, plan_date: o.original, kind: o.template.place } : {};
+    const items = o ? templateItems(data, exercises, o.template.id, o.original) : [];
+    createWorkout(today, { id, ...extra, kind: o?.template.place === "thuis" ? "thuis" : "kracht" }, plansFromTemplate(items, id, new Date().toISOString(), () => crypto.randomUUID()));
+    navigate(`/fitness/training/${id}`);
   };
   return { next, running, start };
 }

@@ -5,7 +5,7 @@ import { useToday } from "../lib/hooks";
 import { addIsoDays, fmt } from "../lib/dates";
 import { navigate } from "../lib/router";
 import {
-  describeSession, describeSet, fmtDuration, fmtKg, isImprovement, lowerIsBetter, sessionsFor, trainingWeekStreak, weekKey, type Session,
+  describeSession, describeSet, fmtDuration, fmtKg, isImprovement, lowerIsBetter, sessionsFor, strengthWorkouts, trainingWeekStreak, weekKey, type Session,
 } from "../lib/fitness";
 import type { Exercise } from "../lib/types";
 import { PushupCard } from "../components/PushupCard";
@@ -156,9 +156,11 @@ export default function Fitness() {
 
   const perWeek = habits.find((h) => /sport/i.test(h.name))?.target_per_week ?? 2;
   const done = workouts.filter((w) => sets.some((s) => s.workout_id === w.id));
-  const thisWeek = done.filter((w) => weekKey(w.workout_date) === weekKey(today)).length;
-  const last30 = done.filter((w) => w.workout_date >= addIsoDays(today, -30)).length;
-  const streak = trainingWeekStreak(done, perWeek, today);
+  // alleen een warming-up is nog geen training
+  const trained = strengthWorkouts(workouts, sets, exercises);
+  const thisWeek = trained.filter((w) => weekKey(w.workout_date) === weekKey(today)).length;
+  const last30 = trained.filter((w) => w.workout_date >= addIsoDays(today, -30)).length;
+  const streak = trainingWeekStreak(trained, perWeek, today);
 
   const sessions = useMemo(() => new Map(exercises.map((e) => [e.id, sessionsFor(e, workouts, sets)])), [exercises, workouts, sets]);
   const prs30 = useMemo(() => {
@@ -271,7 +273,7 @@ export default function Fitness() {
 
           <h2 className="section-title mb-3 mt-6">Recente trainingen</h2>
           <div className="card divide-y divide-line overflow-hidden">
-            {done.length === 0 && <p className="p-6 text-center text-sm text-muted">Nog geen trainingen. Tik op “Start training” in de sportschool.</p>}
+            {done.length === 0 && <p className="p-6 text-center text-sm text-muted">Nog geen trainingen. Start hierboven je eerste training.</p>}
             {[...done].reverse().slice(0, 8).map((w) => {
               const ws = sets.filter((s) => s.workout_id === w.id);
               const exCount = new Set(ws.map((s) => s.exercise_id)).size;
@@ -282,7 +284,7 @@ export default function Fitness() {
                     <p className="font-medium first-letter:uppercase">{fmt(w.workout_date, "EEEE d MMMM")}</p>
                     <p className="text-xs text-muted">
                       {w.template_id && `${templates.find((t) => t.id === w.template_id)?.name ?? "Training"} · `}
-                      {exCount} oefeningen · {ws.length} sets{volume ? ` · ${Math.round(volume).toLocaleString("nl-NL")} kg volume` : ""}
+                      {exCount} {exCount === 1 ? "oefening" : "oefeningen"} · {ws.length} {ws.length === 1 ? "set" : "sets"}{volume ? ` · ${Math.round(volume).toLocaleString("nl-NL")} kg volume` : ""}
                     </p>
                   </div>
                   <ChevronRight className="size-4 text-faint" />

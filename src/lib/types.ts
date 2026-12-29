@@ -21,6 +21,12 @@ export interface Settings {
   pushup_current_target: number;
   oranje_push: boolean;
   project_week_push: boolean;
+  training_eve_push: boolean;
+  week_plan_push: boolean;
+  missed_training_push: boolean;
+  pushup_push: boolean;
+  /** week van de eerste conditietest, daarna elke 4 weken; leeg = geen test */
+  fitness_test_start: string | null;
 }
 
 export interface Category {
@@ -189,7 +195,7 @@ export interface CardioWeek {
   id: string;
   week_start: string;
   planned_date: string | null;
-  activity: CardioActivity | null;
+  activity: CardioActivity | "conditietest" | null;
 }
 
 /** Klaargezette oefening in een training. Telt pas mee als er sets zijn afgevinkt (workout_sets). */
@@ -218,6 +224,8 @@ export interface WorkoutTemplate {
   warmup_note: string | null;
   sort: number;
   active: boolean;
+  /** op dagen met deze training geen pushup-melding */
+  mute_pushups: boolean;
 }
 
 export interface TemplateExercise {

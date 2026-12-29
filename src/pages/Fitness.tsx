@@ -13,6 +13,7 @@ import { PushupCard } from "../components/PushupCard";
 import { NextTrainingCard } from "../components/TrainingPlan";
 import { RulesButton } from "../components/TrainingRules";
 import { WeekPlan } from "../components/WeekPlan";
+import { FitnessTestHistory } from "../components/FitnessTest";
 import { OutdoorCardioCard, OutdoorCardioHistory } from "../components/OutdoorCardio";
 import { LineChart } from "../components/Charts";
 import { Sheet } from "../components/Sheet";
@@ -160,8 +161,8 @@ export default function Fitness() {
   const [cardioId, setCardioId] = useState<string | null>(null);
 
   const perWeek = habits.find((h) => isSportHabit(h))?.target_per_week ?? 2;
-  // buitencardio heeft een eigen geschiedenis
-  const done = workouts.filter((w) => w.kind !== "cardio" && sets.some((s) => s.workout_id === w.id));
+  // buitencardio en conditietest hebben een eigen geschiedenis
+  const done = workouts.filter((w) => w.kind !== "cardio" && w.kind !== "conditietest" && sets.some((s) => s.workout_id === w.id));
   // alleen een warming-up is nog geen training
   const trained = strengthWorkouts(workouts, sets, exercises);
   const weeks = weekResults(data, trained, trainingUnits(trained), today, perWeek);
@@ -252,6 +253,7 @@ export default function Fitness() {
             )}
           </section>
           <OutdoorCardioHistory />
+          <FitnessTestHistory />
         </div>
 
         <section className="lg:col-span-3">

@@ -1,6 +1,6 @@
 # Fitness in Maarten 2.0
 
-Hoe de fitnessmodule in elkaar zit: krachttraining loggen, warming-up, voortgang en pushups.
+Hoe de fitnessmodule in elkaar zit: krachttraining loggen, warming-up, voortgang, buitencardio, conditietest, pushups en meldingen.
 Alle UI-tekst is Nederlands; gewichten in kg.
 
 ## Waar zit wat
@@ -19,6 +19,9 @@ Alle UI-tekst is Nederlands; gewichten in kg.
 | `src/components/WeekPlan.tsx` | Weekplanning op `#/fitness` en `TrainingSheet` (verplaatsen, thuis doen, overslaan met reden, geen zin). |
 | `src/components/TrainingRules.tsx` | Knop **Regels** met de eigen regels, ook tijdens een training; `useRule()` toont een regel op het juiste moment. |
 | `src/lib/useWeekly.ts` | Weekstand van gewoontes voor Vandaag, Doelen en de gewoontekaart. Sporten volgt het trainingsschema. |
+| `src/components/OutdoorCardio.tsx` | Buitencardio: kaart met wat er aan de beurt is, noteren, verplaatsen of ruilen, geschiedenis. |
+| `src/components/FitnessTest.tsx` | Conditietest noteren en tests vergelijken. |
+| `src/pages/more/Settings.tsx` | Schakelaars per melding. |
 | `src/components/Stepper.tsx` | Getal-invoer met − / + knoppen. |
 | `src/lib/fitness.test.ts` | Tests van de rekenlogica (`npm test`). Gebruik verzonnen datums en gewichten: de repo is publiek. |
 | `src/components/PushupCard.tsx` | Pushup-kaart (ook op de voorpagina) + `usePushupPlan()`. |
@@ -42,7 +45,7 @@ Routing is hash-based (`src/lib/router.ts`); `App.tsx` herkent `/fitness/trainin
   - `grp`: `warmup` (cardio-keuze bovenaan een training), `kracht`, `core`, `thuis` (zonder apparaten) en `cardio` (losse cardio: buiten of roeien).
   - `place`: waar een warming-up kan (`sportschool`, `thuis`, leeg = overal). `counts_as_pushups`: herhalingen tellen mee voor het pushup-dagdoel.
   - `weight_steps`: vaste gewichten op de machine. Is die gezet, dan springen de −/+ knoppen en de suggesties naar het vorige/volgende gewicht in deze reeks. Is hij `null`, dan gaat het met `increment_kg` omhoog/omlaag.
-- **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`, `kind`, `template_id`, `plan_date`). `plan_date` is de dag volgens het weekschema waar de training bij hoort, ook als je hem eerder of later doet.
+- **`workouts`**: één per training (`workout_date`, `notes`, `finished_at`, `kind`, `template_id`, `plan_date`). `kind`: kracht, `thuis`, `cardio` (buitencardio) of `conditietest`; de laatste twee tellen niet als training. `plan_date` is de dag volgens het weekschema waar de training bij hoort, ook als je hem eerder of later doet.
 - **`workout_sets`**: `workout_id`, `exercise_id`, `set_no`, `weight_kg`, `reps`, `seconds`, `distance_km`, `level`. Alleen de velden die bij het `kind` horen zijn gevuld; lege invoer wordt `null` (nooit 0, zie `parseNum`).
 - **`workout_exercises`**: klaargezette oefeningen van één training (volgorde, sets, doel, rust, `replaces_id`, `weight_kg`, `weight_choice`). Telt nergens als gedaan: pas een afgevinkte set komt in `workout_sets`. Trainingen van vóór deze tabel hebben hier geen rijen; de pagina toont dan wat er gelogd is.
 - **`pushup_logs`**: losse invoer per dag (`log_date`, `reps`; negatief = correctie). Het dagtotaal is de som.
@@ -58,12 +61,15 @@ Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `au
 - **`planned_trainings`**: alleen de **afwijkingen** van het weekschema (verplaatst, extra, overgeslagen), met `original_date` als sleutel.
 - **`training_rules`**: eigen regels, zelf aan te passen. `shown_at` bepaalt waar de app een regel ook zelf laat zien: `na_missen` of `geen_zin`.
 - **`training_weeks`**: weken die je hebt vastgezet (`week_start` = maandag).
+- **`cardio_schedule`**: vaste dag voor buitencardio, geldig van/tot. **`cardio_weeks`**: alleen de afwijkingen per week (andere dag of activiteit).
+- `workout_templates.mute_pushups`: op dagen met deze training geen pushup-melding.
+- `settings.fitness_test_start`: week van de eerste conditietest, daarna elke 4 weken. Leeg = geen test.
 
 `occurrences()` rekent hieruit de geplande trainingen uit; er wordt niets vooruit opgeslagen. Of een training **gedaan** is volgt uit de gelogde training (`isDone`): een `workout` met minstens één kracht-, core- of thuisoefening en dezelfde `plan_date`, of zonder `plan_date` op de geplande dag zelf. `nextTraining()` houdt een gemiste training open tot en met de uitwijkdag. Reken met `original` (niet met de verplaatste datum) voor welke oefeningen en hoeveel sets er gelden.
 
 Het eigen schema (sjablonen, dagen, periodes) staat alleen in de database.
 
-De vier migraties `20261230…` zijn samen in één transactie uitgevoerd en staan daarom niet los in de migratielijst van Supabase. Niet nog eens draaien.
+De migraties `20261230…` zijn in twee transacties uitgevoerd (de eerste vier samen, daarna `outdoor_cardio` en `training_notifications`) en staan daarom niet los in de migratielijst van Supabase. Niet nog eens draaien.
 
 ### Huidige oefeningen en stappen
 
@@ -119,7 +125,7 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
   - `weight`: geschat 1RM met **Epley**: `kg × (1 + reps/30)` (beste set).
   - `assist`: laagste hulpgewicht (bij voorkeur van sets met ≥ 5 reps), lager is beter.
   - `reps`: meeste herhalingen; `time`: langste tijd.
-  - `cardio`: snelheid in km/u als afstand én tijd bekend zijn, anders het niveau.
+  - `cardio`: bij een warming-up snelheid in km/u als afstand én tijd bekend zijn, anders het niveau. Bij losse cardio (`grp = 'cardio'`) de afstand.
 - **PR**: badge in de training als de metric van vandaag beter is dan alle eerdere (`isImprovement`, houdt rekening met `assist`).
 - Overzicht: sparkline per oefening, **Delta** van eerste naar laatste sessie (voor `weight`/`assist` het verschil in topgewicht in kg), aantal PR's in 30 dagen, trainingen in 30 dagen, en een **weekstreak** (`weekStreak`, zie hierboven).
 - Tik op een oefening voor het detailblad: grafiek, beste prestatie en alle sessies.
@@ -135,6 +141,19 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 - **Alleen vandaag** telt niet mee voor het advies, wel voor grafieken, PR's en hoe lang geleden het was. **Vanaf nu** maakt het gekozen gewicht het nieuwe werkgewicht (`workWeight`).
 - `reps` zonder vast doel: beste set + 1. `time`: zwakste set + 5 seconden. Na een lange pauze: herhaal wat je haalde.
 
+## Buitencardio (`cardioPlans`, `suggestCardio`)
+
+- Een wandeling, fietsrit of roeisessie is een afgeronde `workout` met `kind = 'cardio'` en één set (`distance_km`, `seconds`, en bij wandelen `weight_kg` = rugzak).
+- `cardioPlans()` geeft per week de dag en activiteit: om en om wandelen en fietsen. Ruilen en verplaatsen gaan per week. Roeien (slecht weer) schuift de beurt door.
+- `suggestCardio()` stelt voor en is altijd aan te passen. Wandelen: eerst ± 45 minuten met 5 kg, dan + 0,5 km tot 8 km, en pas daarna een zwaardere rugzak (5 → 7 → 9 → 10 kg). Fietsen: + 2 km tot 25 km. Nooit verder én zwaarder tegelijk; noteer je dat toch, dan volgt een waarschuwing (`furtherAndHeavier`).
+- **Afstand is het hoofdgetal.** De lijn in de grafiek is de verste afstand tot dan toe en kan dus niet dalen; het rugzakgewicht staat in een eigen grafiek. Een langere of zwaardere wandeling is nooit achteruitgang.
+
+## Conditietest (`fitnessTests`, `compareTests`)
+
+- 2 km stevig wandelen zonder rugzak, steeds dezelfde route. Bewaard als `workout` met `kind = 'conditietest'`: tijd in `seconds`, hoe buiten adem (1–10) in `level`, de route in `notes`.
+- Elke 4 weken (`isTestWeek`) in plaats van de buitencardio; de volgorde van wandelen en fietsen loopt daarna gewoon door. **Week later** schuift één test op.
+- Tijd en buiten adem staan in twee grafieken onder elkaar, allebei omgekeerd: hoger is beter.
+
 ## Pushups (`pushupPlan`)
 
 - Start op `pushup_start_target` per dag (vanaf `pushup_start_date`), doel `pushup_goal` (100).
@@ -145,7 +164,18 @@ Er is (nog) geen scherm om oefeningen te bewerken: `saveExercise` bestaat in de 
 
 ## Meldingen
 
-`public.claim_fitness_notifications()` (aangeroepen door `dispatch_notifications()`, elke minuut via pg_cron): binnen 3 uur na `settings.reminder_time` een push "Pushups: nog X te gaan" als het dagdoel nog niet gehaald is, één keer per dag (dedupe via `notification_log` / `_claim`). Voor krachttraining zelf zijn er geen meldingen; de gewoonte Sporten heeft de gewone gewoonte-herinnering.
+`dispatch_notifications()` draait elke minuut via pg_cron. `_claim(user, key)` met `notification_log` zorgt dat elke melding één keer gaat. Alles staat in de tijdzone van de gebruiker en is per stuk uit te zetten bij **Meer → Instellingen**.
+
+| Melding | Wanneer | Schakelaar in `settings` |
+| --- | --- | --- |
+| Morgen training … | 20:00, de avond ervoor. Is een training gemist en kan hij morgen nog, dan meldt hij dat. Niet als de training is afgemeld of al gedaan. | `training_eve_push` |
+| Zet je trainingen voor komende week vast | zondag 19:00, alleen als die week nog niet vaststaat | `week_plan_push` |
+| Na een gemiste training | 09:00 op de dag van de volgende training | `missed_training_push` |
+| Pushups: nog X te gaan | binnen 3 uur na `reminder_time`, als het dagdoel niet gehaald is. Niet op dagen met een sjabloon met `mute_pushups`. | `pushup_push` |
+
+- `claim_training_notifications(p_now)` doet de eerste drie, `claim_fitness_notifications()` de pushups. `p_now` is er alleen om te testen.
+- `training_occurrences()` en `trainings_missed()` rekenen het schema in de database uit, met **dezelfde regels** als `occurrences()`, `isDone()` en `missedInRow()` in `fitness.ts`. Wijzig je de ene, wijzig dan ook de andere.
+- De gewoonte Sporten zit niet meer in de algemene gewoonteherinnering zodra er een trainingsschema is.
 
 ## Aanpassen
 

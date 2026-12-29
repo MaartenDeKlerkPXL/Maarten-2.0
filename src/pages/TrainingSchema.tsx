@@ -310,6 +310,10 @@ export function TemplatePage({ id }: { id: string }) {
             onBlur={() => { if (warmup !== null && warmup.trim() !== (template.warmup_note ?? "")) saveTemplate({ ...template, warmup_note: warmup.trim() || null }); setWarmup(null); }}
           />
         </Field>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm">Geen pushup-melding<span className="block text-xs text-faint">op dagen met deze training</span></span>
+          <Toggle checked={template.mute_pushups} onChange={(v) => saveTemplate({ ...template, mute_pushups: v })} label="Geen pushup-melding op dagen met deze training" />
+        </div>
       </section>
 
       {current && <RowEditor key={current.id} row={current} ex={exOf(current)} onClose={() => setEditing(null)} />}

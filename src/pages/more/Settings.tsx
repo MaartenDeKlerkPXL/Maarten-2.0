@@ -150,6 +150,18 @@ export default function Settings() {
         <Row label="Projecten-weekoverzicht" hint="Maandag 08:30: focus, wat stilligt en deadlines">
           <Toggle checked={settings.project_week_push} onChange={(v) => upd({ project_week_push: v })} label="Projecten-weekoverzicht" />
         </Row>
+        <Row label="Avond voor een training" hint="20:00: welke training en je tas klaarzetten">
+          <Toggle checked={settings.training_eve_push} onChange={(v) => upd({ training_eve_push: v })} label="Avond voor een training" />
+        </Row>
+        <Row label="Trainingsweek vastzetten" hint="Zondag 19:00, als komende week nog niet vaststaat">
+          <Toggle checked={settings.week_plan_push} onChange={(v) => upd({ week_plan_push: v })} label="Trainingsweek vastzetten" />
+        </Row>
+        <Row label="Na een gemiste training" hint="09:00 op de dag van je volgende training">
+          <Toggle checked={settings.missed_training_push} onChange={(v) => upd({ missed_training_push: v })} label="Na een gemiste training" />
+        </Row>
+        <Row label="Pushups" hint="Bij de gewoontes-check, als je dagdoel nog niet gehaald is">
+          <Toggle checked={settings.pushup_push} onChange={(v) => upd({ pushup_push: v })} label="Pushups" />
+        </Row>
         <Row label="Verjaardagen" hint="Zoveel dagen van tevoren">{numInput("birthday_days_before", 1, 60, "dgn")}</Row>
       </Section>
 

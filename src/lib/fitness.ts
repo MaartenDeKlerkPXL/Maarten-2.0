@@ -604,14 +604,27 @@ export function cardioLogs(workouts: Workout[], sets: WorkoutSet[], exercises: E
 export interface CardioPlan {
   week: string;
   date: string;
-  activity: CardioActivity;
+  activity: CardioActivity | "conditietest";
   moved: boolean;
-  /** wat er die week gedaan is */
+  done: boolean;
+  /** buitencardio die week, zonder de test */
   logs: CardioLog[];
 }
 
-/** Buitencardio per week vanaf deze week: om en om wandelen en fietsen, tenzij je geruild hebt. Roeien schuift de beurt door. */
-export function cardioPlans(schedule: CardioSchedule[], overrides: CardioWeek[], logs: CardioLog[], today: string, weeks = 6): CardioPlan[] {
+/** Elke 4 weken een conditietest, geteld vanaf de week van de eerste. */
+export const isTestWeek = (start: string | null, week: string) => {
+  const n = start ? daysBetween(weekKey(start), week) / 7 : -1;
+  return n >= 0 && n % 4 === 0;
+};
+
+/**
+ * Buitencardio per week vanaf deze week: om en om wandelen en fietsen, tenzij je geruild hebt.
+ * Roeien schuift de beurt door. De conditietest neemt eens per 4 weken de plek in en verandert de volgorde niet.
+ */
+export function cardioPlans(
+  schedule: CardioSchedule[], overrides: CardioWeek[], logs: CardioLog[], today: string,
+  test: { start: string | null; dates: string[] } = { start: null, dates: [] }, weeks = 6,
+): CardioPlan[] {
   const now = weekKey(today);
   let last = [...logs].reverse().find((l) => l.activity !== "roeien" && l.date < now)?.activity ?? null;
   const out: CardioPlan[] = [];
@@ -623,10 +636,12 @@ export function cardioPlans(schedule: CardioSchedule[], overrides: CardioWeek[],
     const slot = schedule.find((s) => validOn(s, addIsoDays(week, s.weekday - 1)));
     const usual = slot ? addIsoDays(week, slot.weekday - 1) : null;
     const date = own?.planned_date ?? usual;
-    const activity = done[done.length - 1]?.activity ?? own?.activity ?? (last === "wandelen" ? "fietsen" : "wandelen");
-    if (date) out.push({ week, date, activity, moved: !!usual && date !== usual, logs: done });
+    const tested = test.dates.some((d) => weekKey(d) === week);
+    const testing = own?.activity ? own.activity === "conditietest" : isTestWeek(test.start, week);
+    const activity = testing || (tested && !done.length) ? "conditietest" : done[done.length - 1]?.activity ?? own?.activity ?? (last === "wandelen" ? "fietsen" : "wandelen");
+    if (date) out.push({ week, date, activity, moved: !!usual && date !== usual, done: tested || (!testing && done.length > 0), logs: done });
     if (outside) last = outside.activity;
-    else if (date && !done.length && activity !== "roeien") last = activity;
+    else if (date && !done.length && activity !== "roeien" && activity !== "conditietest") last = activity;
   }
   return out;
 }
@@ -709,4 +724,38 @@ export function describeCardio(l: { km: number | null; seconds: number | null; k
     speed && `${fmtKg(speed)} km/u`,
     l.kg && `${fmtKg(l.kg)} kg rugzak`,
   ].filter(Boolean).join(" · ");
+}
+
+// ───────────── Conditietest ─────────────
+export const TEST_KM = 2;
+
+export interface FitnessTest {
+  workout: Workout;
+  set: WorkoutSet;
+  date: string;
+  seconds: number;
+  /** hoe buiten adem, 1 = helemaal niet, 10 = volledig */
+  breath: number | null;
+  route: string | null;
+}
+
+/** Alle conditietests, oudste eerst. */
+export function fitnessTests(workouts: Workout[], sets: WorkoutSet[]): FitnessTest[] {
+  const tests = new Map(workouts.filter((w) => w.kind === "conditietest").map((w) => [w.id, w]));
+  return sets
+    .filter((s) => tests.has(s.workout_id) && s.seconds)
+    .map((set) => {
+      const workout = tests.get(set.workout_id)!;
+      return { workout, set, date: workout.workout_date, seconds: Number(set.seconds), breath: numOrNull(set.level), route: workout.notes };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.workout.created_at.localeCompare(b.workout.created_at));
+}
+
+/** "50 sec sneller · 2 punten minder buiten adem" */
+export function compareTests(before: FitnessTest, now: FitnessTest): string {
+  const s = before.seconds - now.seconds;
+  const time = s ? `${Math.abs(s) >= 60 ? `${fmtDuration(Math.abs(s))} min` : `${Math.abs(s)} sec`} ${s > 0 ? "sneller" : "langzamer"}` : "even snel";
+  if (before.breath == null || now.breath == null) return time;
+  const b = before.breath - now.breath;
+  return `${time} · ${b ? `${Math.abs(b)} ${Math.abs(b) === 1 ? "punt" : "punten"} ${b > 0 ? "minder" : "meer"} buiten adem` : "even veel buiten adem"}`;
 }

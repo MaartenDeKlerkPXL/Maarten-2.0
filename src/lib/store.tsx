@@ -400,7 +400,7 @@ function useDataStore(userId: string) {
   const removePushup = useCallback((id: string) => removeRow("pushups", id), [removeRow]);
 
   // ── Fitness (via de wachtrij)
-  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "id" | "kind" | "template_id" | "plan_date" | "finished_at">> = {}, plans: WorkoutExercise[] = []) => {
+  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "id" | "kind" | "template_id" | "plan_date" | "finished_at" | "notes">> = {}, plans: WorkoutExercise[] = []) => {
     const w = saveQueued("workouts", {
       id: crypto.randomUUID(), workout_date: date, notes: null, finished_at: null, created_at: new Date().toISOString(),
       kind: "kracht", template_id: null, plan_date: null, ...extra,
@@ -459,7 +459,7 @@ function useDataStore(userId: string) {
   const deleteRule = useCallback((id: string) => removeRow("trainingRules", id), [removeRow]);
   const saveTemplate = useCallback((t: Partial<WorkoutTemplate> & { name: string }) =>
     upsert("templates", {
-      place: "sportschool", warmup_minutes: 10, warmup_note: null, active: true,
+      place: "sportschool", warmup_minutes: 10, warmup_note: null, active: true, mute_pushups: false,
       sort: Math.max(0, ...stateRef.current.templates.map((x) => x.sort)) + 1, ...t,
     } as WorkoutTemplate), [upsert]);
   const saveTemplateExercise = useCallback((r: Partial<TemplateExercise> & { template_id: string; exercise_id: string }) =>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  cardioLogs, cardioPlans, cardioRecords, describeCardio, furtherAndHeavier, suggestCardio,
+  cardioLogs, cardioPlans, cardioRecords, compareTests, describeCardio, fitnessTests, fmtDuration, furtherAndHeavier, suggestCardio,
   advise, describeTarget, habitUnits, isDone, metricOf, missedInRow, occurrenceStatus, nextTraining, plansFromTemplate, replacedByHome, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
   suggestNext, sessionsFor, templateItems, trainingPushups, trainingUnits, weekResults, weekStreak, workoutSteps, type TrainingPlan,
 } from "./fitness";
@@ -11,7 +11,7 @@ const exercise = (o: Partial<Exercise>): Exercise => ({
   id: "press", name: "Press", kind: "weight", grp: "kracht", increment_kg: 2.5, weight_steps: null, instructions: null, place: null, counts_as_pushups: false, sort: 1, active: true, ...o,
 });
 const template = (id: string, o: Partial<WorkoutTemplate> = {}): WorkoutTemplate => ({
-  id, name: id, place: "sportschool", warmup_minutes: 10, warmup_note: null, sort: 1, active: true, ...o,
+  id, name: id, place: "sportschool", warmup_minutes: 10, warmup_note: null, sort: 1, active: true, mute_pushups: false, ...o,
 });
 const row = (o: Partial<TemplateExercise>): TemplateExercise => ({
   id: "r", template_id: "X", exercise_id: "press", sort: 1, sets: 3, target_low: 8, target_high: 12, rest_seconds: 90, note: null,
@@ -382,5 +382,25 @@ describe("buitencardio", () => {
     expect(metricOf(exs[0], ss).metric).toBe(6);
     expect(strengthWorkouts(ws, ss, exs)).toEqual([]);
     expect(describeCardio(logs[0])).toBe("1 u 30 min · 4 km/u · 5 kg rugzak");
+  });
+
+  it("elke 4 weken een conditietest, zonder de volgorde te veranderen", () => {
+    const test = (dates: string[] = []) => ({ start: "2030-01-15", dates });
+    const at = (today: string, logs = make().logs, own: Parameters<typeof cardioPlans>[1] = [], dates: string[] = []) => cardioPlans(tuesday, own, logs, today, test(dates)).map((p) => `${p.date.slice(5)} ${p.activity}${p.done ? " ✓" : ""}`);
+    expect(at("2030-01-14")).toEqual(["01-15 conditietest", "01-22 wandelen", "01-29 fietsen", "02-05 wandelen", "02-15 conditietest", "02-22 fietsen"]);
+    expect(at("2030-01-16", make().logs, [], ["2030-01-15"])[0]).toBe("01-15 conditietest ✓");
+    // gewandeld in de testweek: de test staat nog open
+    expect(at("2030-01-16", make(["2030-01-15", "walk", 4]).logs)[0]).toBe("01-15 conditietest");
+    // een week opschuiven
+    const own = [{ id: "a", week_start: "2030-01-14", planned_date: null, activity: "wandelen" as const }, { id: "b", week_start: "2030-01-21", planned_date: null, activity: "conditietest" as const }];
+    expect(at("2030-01-14", make().logs, own).slice(0, 4)).toEqual(["01-15 wandelen", "01-22 conditietest", "01-29 fietsen", "02-05 wandelen"]);
+  });
+  it("vergelijkt twee tests", () => {
+    const ws = [workout("2030-01-15", { id: "a", kind: "conditietest", notes: "rondje park" }), workout("2030-02-12", { id: "b", kind: "conditietest" })];
+    const set = (workout_id: string, seconds: number, level: number) => ({ id: workout_id, workout_id, exercise_id: "t", set_no: 1, weight_kg: null, reps: null, seconds, distance_km: 2, level, created_at: "" });
+    const [a, b] = fitnessTests(ws, [set("b", 1160, 5), set("a", 1230, 7)]);
+    expect([a.date, a.route, fmtDuration(a.seconds)]).toEqual(["2030-01-15", "rondje park", "20:30"]);
+    expect(compareTests(a, b)).toBe("1:10 min sneller · 2 punten minder buiten adem");
+    expect(compareTests(b, { ...a, seconds: 1165, breath: 5 })).toBe("5 sec langzamer · even veel buiten adem");
   });
 });

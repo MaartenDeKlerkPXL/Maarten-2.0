@@ -63,6 +63,8 @@ Nieuwe accounts krijgen standaardoefeningen via `seed_fitness()` (trigger op `au
 
 Het eigen schema (sjablonen, dagen, periodes) staat alleen in de database.
 
+De vier migraties `20261230…` zijn samen in één transactie uitgevoerd en staan daarom niet los in de migratielijst van Supabase. Niet nog eens draaien.
+
 ### Huidige oefeningen en stappen
 
 - **Machines** (Seated row, Pec fly, Chest press, Leg curl, Leg extension, Leg press): reeks `27 32 36 41 45 50 54 59 63 68 72 77 81 86 90`.

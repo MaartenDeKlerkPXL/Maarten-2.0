@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cardioLogs, cardioPlans, cardioRecords, describeCardio, furtherAndHeavier, suggestCardio,
   advise, describeTarget, habitUnits, isDone, metricOf, missedInRow, occurrenceStatus, nextTraining, plansFromTemplate, replacedByHome, nextWeekday, occurrences, parseNum, periodOn, pushupPlan, stepWeight, strengthWorkouts,
   suggestNext, sessionsFor, templateItems, trainingPushups, trainingUnits, weekResults, weekStreak, workoutSteps, type TrainingPlan,
 } from "./fitness";
@@ -308,5 +309,78 @@ describe("overslaan, weekdoel en streak", () => {
   });
   it("koppelt afgevinkte dagen aan de week van de training", () => {
     expect(habitUnits(["2030-01-15", "2030-01-10"], did("2030-01-15<2030-01-13"))).toEqual([{ date: "2030-01-15", week: "2030-01-07" }, { date: "2030-01-10", week: "2030-01-07" }]);
+  });
+});
+
+describe("buitencardio", () => {
+  const exs = [
+    exercise({ id: "walk", name: "Wandelen met rugzak", kind: "cardio", grp: "cardio" }), exercise({ id: "bike", name: "Buiten fietsen", kind: "cardio", grp: "cardio" }),
+    exercise({ id: "row", name: "Roeien", kind: "cardio", grp: "cardio" }),
+  ];
+  type Entry = [date: string, ex: "walk" | "bike" | "row", km: number | null, kg?: number, minutes?: number];
+  const make = (...entries: Entry[]) => {
+    const ws = entries.map(([d]) => workout(d, { id: `c${d}`, kind: "cardio" }));
+    const ss = entries.map(([d, exercise_id, km, kg, minutes]) => ({ id: `s${d}`, workout_id: `c${d}`, exercise_id, set_no: 1, weight_kg: kg ?? null, reps: null, seconds: minutes ? minutes * 60 : null, distance_km: km, level: null, created_at: "" }));
+    return { ws, ss, logs: cardioLogs(ws, ss, exs) };
+  };
+  const tuesday = [{ id: "t", weekday: 2, valid_from: "2030-01-12", valid_until: "2030-02-10" }, { id: "f", weekday: 5, valid_from: "2030-02-11", valid_until: null }];
+  const plans = (logs: ReturnType<typeof make>["logs"], today: string, weeks: Parameters<typeof cardioPlans>[1] = []) => cardioPlans(tuesday, weeks, logs, today).map((p) => `${p.date} ${p.activity}`);
+
+  it("wisselt per week en volgt de vaste dag van die periode", () => {
+    expect(plans([], "2030-01-09")).toEqual(["2030-01-15 wandelen", "2030-01-22 fietsen", "2030-01-29 wandelen", "2030-02-05 fietsen", "2030-02-15 wandelen"]);
+    expect(plans(make(["2030-01-15", "walk", 4]).logs, "2030-01-16").slice(0, 2)).toEqual(["2030-01-15 wandelen", "2030-01-22 fietsen"]);
+  });
+  it("ruilen en verplaatsen gelden voor één week en daarna wisselt het gewoon door", () => {
+    const own = [{ id: "o", week_start: "2030-01-14", planned_date: "2030-01-17", activity: "fietsen" as const }];
+    expect(plans([], "2030-01-14", own).slice(0, 3)).toEqual(["2030-01-17 fietsen", "2030-01-22 wandelen", "2030-01-29 fietsen"]);
+  });
+  it("roeien bij slecht weer schuift de beurt door", () => {
+    expect(plans(make(["2030-01-15", "walk", 4], ["2030-01-22", "row", null, undefined, 20]).logs, "2030-01-23").slice(0, 2)).toEqual(["2030-01-22 roeien", "2030-01-29 fietsen"]);
+  });
+
+  it("begint met 45 minuten en 5 kg", () => {
+    expect(suggestCardio("wandelen", [], "2030-01-15")).toMatchObject({ km: null, kg: 5, minutes: 45 });
+    expect(suggestCardio("fietsen", [], "2030-01-15")).toMatchObject({ km: null, kg: null, minutes: 45 });
+  });
+  it("wandelen: eerst verder tot 8 km, dan pas zwaarder tot 10 kg, nooit allebei", () => {
+    let entries: Entry[] = [["2030-01-01", "walk", 6.8, 5, 80]];
+    const path: string[] = [];
+    for (let i = 1; i <= 9; i++) {
+      const date = `2030-${String(1 + Math.floor((i * 14) / 28)).padStart(2, "0")}-${i % 2 ? "15" : "01"}`;
+      const s = suggestCardio("wandelen", make(...entries).logs, date);
+      const prev = entries[entries.length - 1];
+      expect(s.km! > prev[2]! && s.kg! > prev[3]!).toBe(false);
+      expect(s.km! >= prev[2]! && s.kg! >= prev[3]!).toBe(true);
+      path.push(`${s.km}/${s.kg}`);
+      entries = [...entries, [date, "walk", s.km, s.kg!, s.minutes!]];
+    }
+    expect(path).toEqual(["7.3/5", "7.8/5", "8/5", "8/7", "8/9", "8/10", "8/10", "8/10", "8/10"]);
+  });
+  it("fietsen: steeds 2 km verder tot 25 km", () => {
+    const next = (km: number) => suggestCardio("fietsen", make(["2030-01-01", "bike", km, undefined, 60]).logs, "2030-01-15").km;
+    expect([next(12), next(24), next(25), next(30)]).toEqual([14, 25, 25, 25]);
+  });
+  it("een mindere dag, dezelfde week of een lange pauze", () => {
+    expect(suggestCardio("wandelen", make(["2030-01-01", "walk", 6, 5], ["2030-01-15", "walk", 4, 5]).logs, "2030-01-29")).toMatchObject({ km: 6.5, kg: 5 });
+    expect(suggestCardio("wandelen", make(["2030-01-01", "walk", 8, 5], ["2030-01-15", "walk", 5, 5]).logs, "2030-01-29")).toMatchObject({ km: 8, kg: 5 });
+    expect(suggestCardio("wandelen", make(["2030-01-15", "walk", 6, 5]).logs, "2030-01-18")).toMatchObject({ km: 6, kg: 5 });
+    expect(suggestCardio("wandelen", make(["2030-01-15", "walk", 6, 5]).logs, "2030-03-20")).toMatchObject({ km: 6, kg: 5 });
+    expect(suggestCardio("wandelen", make(["2030-01-15", "walk", 6]).logs, "2030-01-29")).toMatchObject({ km: 6, kg: 5 });
+  });
+  it("waarschuwt alleen als je verder én zwaarder gaat", () => {
+    const { logs } = make(["2030-01-08", "walk", 6, 5], ["2030-01-15", "walk", 6.5, 5]);
+    const now = (date: string, km: number, kg: number) => furtherAndHeavier(logs, { date, km, kg });
+    expect([now("2030-01-22", 7, 7), now("2030-01-22", 7, 5), now("2030-01-22", 6, 7)]).toEqual([true, false, false]);
+    expect(now("2030-01-17", 6, 7)).toBe(true); // eerder deze week al verder
+  });
+  it("noemt langer of zwaarder een record en noemt nooit iets achteruitgang", () => {
+    const { logs } = make(["2030-01-01", "walk", 6, 5], ["2030-01-08", "walk", 5, 9], ["2030-01-15", "walk", 7, 5], ["2030-01-22", "walk", 4, 5]);
+    expect([...cardioRecords(logs).values()]).toEqual([[], ["Zwaarste rugzak"], ["Verste tot nu toe"], []]);
+  });
+  it("afstand is het hoofdgetal, en het telt niet als krachttraining", () => {
+    const { ws, ss, logs } = make(["2030-01-15", "walk", 6, 5, 90]);
+    expect(metricOf(exs[0], ss).metric).toBe(6);
+    expect(strengthWorkouts(ws, ss, exs)).toEqual([]);
+    expect(describeCardio(logs[0])).toBe("1 u 30 min · 4 km/u · 5 kg rugzak");
   });
 });

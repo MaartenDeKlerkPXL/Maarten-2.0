@@ -117,18 +117,24 @@ export function LineChart({
 
 /** Staven per dag met een doel-lijn (bv. pushups). */
 export function BarChart({
-  points, targets, color = "#3B82F6", height = 140,
-}: { points: Point[]; targets: number[]; color?: string; height?: number }) {
+  points, targets, color = "#3B82F6", height = 140, unit, floor = 10,
+}: {
+  points: Point[]; targets?: number[]; color?: string; height?: number;
+  /** eenheid in de tooltip; dan is de lijn een record en geen doel, en blijft elke staaf vol van kleur */
+  unit?: string;
+  /** de as loopt minstens tot hier */
+  floor?: number;
+}) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(10, ...points.map((p) => p.value), ...targets) * 1.1;
+  const max = Math.max(floor, ...points.map((p) => p.value), ...(targets ?? [])) * 1.1;
   const iw = width - PAD.left - PAD.right;
   const ih = height - PAD.top - PAD.bottom;
   const band = iw / Math.max(1, points.length);
   const bw = Math.max(3, Math.min(22, band - 2));
   const y = (v: number) => PAD.top + (1 - v / max) * ih;
   const x = (i: number) => PAD.left + band * i + band / 2;
-  const step = targets.map((t, i) => `${i ? "L" : "M"}${(PAD.left + band * i).toFixed(1)},${y(t).toFixed(1)}H${(PAD.left + band * (i + 1)).toFixed(1)}`).join("");
+  const step = (targets ?? []).map((t, i) => `${i ? "L" : "M"}${(PAD.left + band * i).toFixed(1)},${y(t).toFixed(1)}H${(PAD.left + band * (i + 1)).toFixed(1)}`).join("");
   const labelEvery = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(iw / 44))));
 
   return (
@@ -138,12 +144,12 @@ export function BarChart({
           <g key={t}>
             <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke="rgb(148 163 184 / 0.1)" />
             <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="fill-faint text-[10px] tabular">
-              {Math.round(t)}
+              {axisNum(t)}
             </text>
           </g>
         ))}
         {points.map((p, i) => {
-          const hit = p.value >= targets[i];
+          const hit = !!unit || !targets || p.value >= targets[i];
           const h = Math.max(0, PAD.top + ih - y(p.value));
           return (
             <g key={i} onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)}>
@@ -166,9 +172,9 @@ export function BarChart({
         <path d={step} fill="none" stroke="#E8ECF4" strokeOpacity={0.55} strokeWidth={1.5} strokeDasharray="4 3" />
       </svg>
       {hover != null && (
-        <Tooltip x={x(hover)} y={y(Math.max(points[hover].value, targets[hover]))} width={width}>
-          <span className="font-semibold tabular">{points[hover].value}</span>
-          <span className="text-muted"> / {targets[hover]} · {points[hover].tooltip ?? points[hover].label}</span>
+        <Tooltip x={x(hover)} y={y(Math.max(points[hover].value, targets?.[hover] ?? 0))} width={width}>
+          <span className="font-semibold tabular">{unit ? `${axisNum(points[hover].value)} ${unit}` : points[hover].value}</span>
+          <span className="text-muted"> {unit || !targets ? "" : `/ ${targets[hover]} `}· {points[hover].tooltip ?? points[hover].label}</span>
         </Tooltip>
       )}
     </div>

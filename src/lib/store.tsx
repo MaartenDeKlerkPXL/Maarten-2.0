@@ -4,7 +4,7 @@ import { addIsoDays, todayIso } from "./dates";
 import { applyOps, enqueue, isNetworkError, readJson, retryable, writeJson, type Op } from "./outbox";
 import { useToast } from "../components/Toast";
 import type {
-  Birthday, Category, Countdown, Exercise, Habit, HabitLog, HabitTimer, Inspiration, PlannedTraining, ProjectProgress, ProjectSource,
+  Birthday, CardioSchedule, CardioWeek, Category, Countdown, Exercise, Habit, HabitLog, HabitTimer, Inspiration, PlannedTraining, ProjectProgress, ProjectSource,
   ProjectTask, PushupLog, RecurringTodo, ScheduleItem, Settings, TemplateExercise, Todo, TrainingPeriod, TrainingRule, TrainingSchedule, TrainingWeek, WaterLog, Workout,
   WorkoutExercise, WorkoutSet, WorkoutTemplate,
 } from "./types";
@@ -39,13 +39,15 @@ interface DataState {
   plannedTrainings: PlannedTraining[];
   trainingRules: TrainingRule[];
   trainingWeeks: TrainingWeek[];
+  cardioSchedule: CardioSchedule[];
+  cardioWeeks: CardioWeek[];
 }
 
 const EMPTY: DataState = {
   loading: true, settings: null, categories: [], todos: [], schedule: [], habits: [], habitLogs: [],
   timers: [], birthdays: [], water: [], recurring: [], exercises: [], workouts: [], sets: [], workoutExercises: [], pushups: [], inspiration: [],
   projects: [], projectTasks: [], projectProgress: [], countdowns: [],
-  templates: [], templateExercises: [], trainingSchedule: [], trainingPeriods: [], plannedTrainings: [], trainingRules: [], trainingWeeks: [],
+  templates: [], templateExercises: [], trainingSchedule: [], trainingPeriods: [], plannedTrainings: [], trainingRules: [], trainingWeeks: [], cardioSchedule: [], cardioWeeks: [],
 };
 
 type ListKey = Exclude<keyof DataState, "loading" | "settings">;
@@ -56,6 +58,7 @@ const TABLES: Record<ListKey, string> = {
   projects: "project_sources", projectTasks: "project_tasks", projectProgress: "project_progress", countdowns: "countdowns",
   templates: "workout_templates", templateExercises: "template_exercises", trainingSchedule: "training_schedule",
   trainingPeriods: "training_periods", plannedTrainings: "planned_trainings", trainingRules: "training_rules", trainingWeeks: "training_weeks",
+  cardioSchedule: "cardio_schedule", cardioWeeks: "cardio_weeks",
 };
 
 export type NewTodo = Partial<Omit<Todo, "id">> & { title: string };
@@ -93,9 +96,9 @@ async function requireSession() {
 
 /** Fitnessgegevens die de training nodig heeft om ook zonder bereik te openen. */
 const OFFLINE_KEYS = ["settings", "habits", "habitLogs", "exercises", "workouts", "sets", "workoutExercises", "pushups", "templates", "templateExercises",
-  "trainingSchedule", "trainingPeriods", "plannedTrainings", "trainingRules", "trainingWeeks"] as const satisfies readonly (keyof DataState)[];
+  "trainingSchedule", "trainingPeriods", "plannedTrainings", "trainingRules", "trainingWeeks", "cardioSchedule", "cardioWeeks"] as const satisfies readonly (keyof DataState)[];
 /** Lijsten die via de wachtrij worden opgeslagen. */
-const QUEUED = ["workouts", "sets", "workoutExercises", "habitLogs", "plannedTrainings", "trainingWeeks"] as const satisfies readonly (keyof DataState)[];
+const QUEUED = ["workouts", "sets", "workoutExercises", "habitLogs", "plannedTrainings", "trainingWeeks", "cardioWeeks"] as const satisfies readonly (keyof DataState)[];
 type QueuedKey = (typeof QUEUED)[number];
 /** Leg wachtende wijzigingen over deze gegevens heen. */
 const withQueued = (state: DataState, ops: Op[]): DataState =>
@@ -104,7 +107,7 @@ const outboxKey = (user: string) => `maarten.wachtrij.${user}`;
 export const snapshotKey = (user: string) => `maarten.fitness.${user}`;
 
 async function loadTrainingPlan() {
-  const [templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings, trainingRules, trainingWeeks] = await Promise.all([
+  const [templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings, trainingRules, trainingWeeks, cardioSchedule, cardioWeeks] = await Promise.all([
     unwrap<WorkoutTemplate[]>(supabase.from("workout_templates").select("*").order("sort")),
     unwrap<TemplateExercise[]>(supabase.from("template_exercises").select("*").order("sort")),
     unwrap<TrainingSchedule[]>(supabase.from("training_schedule").select("*").order("valid_from")),
@@ -112,8 +115,10 @@ async function loadTrainingPlan() {
     unwrap<PlannedTraining[]>(supabase.from("planned_trainings").select("*").order("original_date")),
     unwrap<TrainingRule[]>(supabase.from("training_rules").select("*").order("sort")),
     unwrap<TrainingWeek[]>(supabase.from("training_weeks").select("*").order("week_start")),
+    unwrap<CardioSchedule[]>(supabase.from("cardio_schedule").select("*").order("valid_from")),
+    unwrap<CardioWeek[]>(supabase.from("cardio_weeks").select("*").order("week_start")),
   ]);
-  return { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings, trainingRules, trainingWeeks };
+  return { templates, templateExercises, trainingSchedule, trainingPeriods, plannedTrainings, trainingRules, trainingWeeks, cardioSchedule, cardioWeeks };
 }
 
 function useDataStore(userId: string) {
@@ -395,7 +400,7 @@ function useDataStore(userId: string) {
   const removePushup = useCallback((id: string) => removeRow("pushups", id), [removeRow]);
 
   // ── Fitness (via de wachtrij)
-  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "id" | "kind" | "template_id" | "plan_date">> = {}, plans: WorkoutExercise[] = []) => {
+  const createWorkout = useCallback((date: string, extra: Partial<Pick<Workout, "id" | "kind" | "template_id" | "plan_date" | "finished_at">> = {}, plans: WorkoutExercise[] = []) => {
     const w = saveQueued("workouts", {
       id: crypto.randomUUID(), workout_date: date, notes: null, finished_at: null, created_at: new Date().toISOString(),
       kind: "kracht", template_id: null, plan_date: null, ...extra,
@@ -441,6 +446,11 @@ function useDataStore(userId: string) {
     const old = stateRef.current.trainingWeeks.find((w) => w.week_start === week_start);
     if (old) removeQueued("trainingWeeks", old.id);
   }, [removeQueued]);
+  /** Buitencardio in deze week op een andere dag of met een andere activiteit. */
+  const saveCardioWeek = useCallback((week_start: string, patch: Partial<Pick<CardioWeek, "planned_date" | "activity">>) => {
+    const old = stateRef.current.cardioWeeks.find((w) => w.week_start === week_start);
+    saveQueued("cardioWeeks", { id: crypto.randomUUID(), planned_date: null, activity: null, ...old, ...patch, week_start });
+  }, [saveQueued]);
   const saveRule = useCallback((r: Partial<TrainingRule> & { text: string }) =>
     upsert("trainingRules", {
       id: crypto.randomUUID(), shown_at: null, created_at: new Date().toISOString(),
@@ -642,7 +652,7 @@ function useDataStore(userId: string) {
     toggleHabit, setHabitDone, startTimer, stopTimer, saveHabit, deleteHabit,
     addWater, removeWater, addPushups, removePushup,
     createWorkout, updateWorkout, deleteWorkout, saveWorkoutExercise, deleteWorkoutExercise, saveSet, deleteSet, saveExercise,
-    savePlanned, resetPlanned, confirmWeek, unconfirmWeek, saveRule, deleteRule,
+    savePlanned, resetPlanned, confirmWeek, unconfirmWeek, saveCardioWeek, saveRule, deleteRule,
     saveTemplate, saveTemplateExercise, deleteTemplateExercise, reorderTemplateExercises,
     saveBirthday, deleteBirthday, saveSchedule, deleteSchedule, saveCategory,
     saveRecurring, deleteRecurring,

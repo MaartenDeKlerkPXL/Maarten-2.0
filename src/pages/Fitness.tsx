@@ -13,6 +13,7 @@ import { PushupCard } from "../components/PushupCard";
 import { NextTrainingCard } from "../components/TrainingPlan";
 import { RulesButton } from "../components/TrainingRules";
 import { WeekPlan } from "../components/WeekPlan";
+import { OutdoorCardioCard, OutdoorCardioHistory } from "../components/OutdoorCardio";
 import { LineChart } from "../components/Charts";
 import { Sheet } from "../components/Sheet";
 import { Field, PageHeader } from "../components/ui";
@@ -159,7 +160,8 @@ export default function Fitness() {
   const [cardioId, setCardioId] = useState<string | null>(null);
 
   const perWeek = habits.find((h) => isSportHabit(h))?.target_per_week ?? 2;
-  const done = workouts.filter((w) => sets.some((s) => s.workout_id === w.id));
+  // buitencardio heeft een eigen geschiedenis
+  const done = workouts.filter((w) => w.kind !== "cardio" && sets.some((s) => s.workout_id === w.id));
   // alleen een warming-up is nog geen training
   const trained = strengthWorkouts(workouts, sets, exercises);
   const weeks = weekResults(data, trained, trainingUnits(trained), today, perWeek);
@@ -184,7 +186,8 @@ export default function Fitness() {
   const cardio = exercises.filter((e) => e.grp === "warmup" && (e.place !== "thuis" || sessions.get(e.id)?.length));
   const cardioWithData = cardio.filter((e) => (sessions.get(e.id)?.length ?? 0) > 0);
   const cardioEx = cardio.find((e) => e.id === cardioId) ?? cardioWithData.sort((a, b) => (sessions.get(b.id)!.length - sessions.get(a.id)!.length))[0] ?? cardio[0];
-  const cardioSessions = cardioEx ? sessions.get(cardioEx.id) ?? [] : [];
+  // zonder afstand is er geen snelheid; een niveau hoort niet in deze grafiek
+  const cardioSessions = cardioEx ? (sessions.get(cardioEx.id) ?? []).filter((s) => s.best?.distance_km && s.best.seconds) : [];
   // thuisoefeningen pas tonen als je ze gedaan hebt; losse cardio hoort hier niet
   const strength = exercises.filter((e) => e.active && (e.grp === "kracht" || e.grp === "core" || (e.grp === "thuis" && sessions.get(e.id)?.length)));
 
@@ -193,6 +196,7 @@ export default function Fitness() {
       <PageHeader title="Fitness" subtitle={`${last30} ${last30 === 1 ? "training" : "trainingen"} in de laatste 30 dagen`} action={<RulesButton />} />
       <NextTrainingCard />
       <WeekPlan />
+      <OutdoorCardioCard />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
@@ -247,6 +251,7 @@ export default function Fitness() {
               <p className="py-6 text-center text-sm text-muted">Log bij je warming-up de afstand in 10 minuten; hier zie je dan of je sneller wordt.</p>
             )}
           </section>
+          <OutdoorCardioHistory />
         </div>
 
         <section className="lg:col-span-3">

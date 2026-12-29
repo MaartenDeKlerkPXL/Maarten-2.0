@@ -174,6 +174,24 @@ export interface TrainingWeek {
   created_at: string;
 }
 
+export type CardioActivity = "wandelen" | "fietsen" | "roeien";
+
+/** Vaste dag voor buitencardio. */
+export interface CardioSchedule {
+  id: string;
+  weekday: number;
+  valid_from: string;
+  valid_until: string | null;
+}
+
+/** Afwijking voor één week (week_start is een maandag): andere dag of andere activiteit. */
+export interface CardioWeek {
+  id: string;
+  week_start: string;
+  planned_date: string | null;
+  activity: CardioActivity | null;
+}
+
 /** Klaargezette oefening in een training. Telt pas mee als er sets zijn afgevinkt (workout_sets). */
 export interface WorkoutExercise {
   id: string;

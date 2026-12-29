@@ -1,6 +1,6 @@
 import { addIsoDays, daysBetween, iso, isoDow, parseIso, weekStart } from "./dates";
 import type {
-  Exercise, PlannedTraining, PushupLog, Settings, TemplateExercise, TrainingPeriod, TrainingSchedule, Workout, WorkoutExercise, WorkoutSet,
+  CardioActivity, CardioSchedule, CardioWeek, Exercise, PlannedTraining, PushupLog, Settings, TemplateExercise, TrainingPeriod, TrainingSchedule, Workout, WorkoutExercise, WorkoutSet,
   WorkoutTemplate,
 } from "./types";
 
@@ -128,6 +128,8 @@ export function metricOf(ex: Exercise, sets: WorkoutSet[]): { metric: number | n
     }
     case "cardio": {
       const best = valid[0];
+      // losse cardio: de afstand telt, niet hoe snel het ging
+      if (ex.grp === "cardio") return { metric: best.distance_km ? Number(best.distance_km) : null, best };
       if (best.distance_km && best.seconds) return { metric: Math.round((best.distance_km / (best.seconds / 3600)) * 10) / 10, best };
       return { metric: best.level ?? null, best };
     }
@@ -556,3 +558,155 @@ export const plansFromTemplate = (items: TemplateItem[], workoutId: string, now:
     target_low: row.target_low, target_high: row.target_high, rest_seconds: row.rest_seconds, note: row.note,
     weight_kg: null, weight_choice: null, created_at: now,
   }));
+
+// ───────────── Buitencardio ─────────────
+export const CARDIO: Record<CardioActivity, { label: string; exercise: string }> = {
+  wandelen: { label: "Wandelen", exercise: "wandelen met rugzak" },
+  fietsen: { label: "Fietsen", exercise: "buiten fietsen" },
+  roeien: { label: "Roeien", exercise: "roeien" },
+};
+export const cardioExercise = (exercises: Exercise[], a: CardioActivity) =>
+  exercises.find((e) => e.grp === "cardio" && e.name.toLowerCase() === CARDIO[a].exercise);
+
+export interface CardioLog {
+  workout: Workout;
+  set: WorkoutSet;
+  activity: CardioActivity;
+  date: string;
+  km: number | null;
+  seconds: number | null;
+  /** gewicht van de rugzak */
+  kg: number | null;
+}
+
+const numOrNull = (v: number | null) => (v == null ? null : Number(v));
+
+/** Alle gelogde buitencardio, oudste eerst. */
+export function cardioLogs(workouts: Workout[], sets: WorkoutSet[], exercises: Exercise[]): CardioLog[] {
+  const activity = new Map<string, CardioActivity>();
+  for (const a of Object.keys(CARDIO) as CardioActivity[]) {
+    const ex = cardioExercise(exercises, a);
+    if (ex) activity.set(ex.id, a);
+  }
+  const byWorkout = new Map(workouts.filter((w) => w.kind === "cardio").map((w) => [w.id, w]));
+  return sets
+    .filter((s) => byWorkout.has(s.workout_id) && activity.has(s.exercise_id))
+    .map((set) => {
+      const workout = byWorkout.get(set.workout_id)!;
+      return {
+        workout, set, activity: activity.get(set.exercise_id)!, date: workout.workout_date,
+        km: numOrNull(set.distance_km), seconds: numOrNull(set.seconds), kg: numOrNull(set.weight_kg),
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.workout.created_at.localeCompare(b.workout.created_at));
+}
+
+export interface CardioPlan {
+  week: string;
+  date: string;
+  activity: CardioActivity;
+  moved: boolean;
+  /** wat er die week gedaan is */
+  logs: CardioLog[];
+}
+
+/** Buitencardio per week vanaf deze week: om en om wandelen en fietsen, tenzij je geruild hebt. Roeien schuift de beurt door. */
+export function cardioPlans(schedule: CardioSchedule[], overrides: CardioWeek[], logs: CardioLog[], today: string, weeks = 6): CardioPlan[] {
+  const now = weekKey(today);
+  let last = [...logs].reverse().find((l) => l.activity !== "roeien" && l.date < now)?.activity ?? null;
+  const out: CardioPlan[] = [];
+  for (let i = 0; i < weeks; i++) {
+    const week = addIsoDays(now, i * 7);
+    const own = overrides.find((o) => o.week_start === week);
+    const done = logs.filter((l) => weekKey(l.date) === week);
+    const outside = [...done].reverse().find((l) => l.activity !== "roeien");
+    const slot = schedule.find((s) => validOn(s, addIsoDays(week, s.weekday - 1)));
+    const usual = slot ? addIsoDays(week, slot.weekday - 1) : null;
+    const date = own?.planned_date ?? usual;
+    const activity = done[done.length - 1]?.activity ?? own?.activity ?? (last === "wandelen" ? "fietsen" : "wandelen");
+    if (date) out.push({ week, date, activity, moved: !!usual && date !== usual, logs: done });
+    if (outside) last = outside.activity;
+    else if (date && !done.length && activity !== "roeien") last = activity;
+  }
+  return out;
+}
+
+const WALK_MAX_KM = 8;
+const RIDE_MAX_KM = 25;
+const PACK_STEPS = [5, 7, 9, 10];
+/** Na zes weken niet gedaan eerst herhalen. Om en om met een test ertussen zit je normaal onder de vier. */
+const CARDIO_BREAK_DAYS = 42;
+
+export interface CardioSuggestion {
+  km: number | null;
+  kg: number | null;
+  minutes: number | null;
+  reason: string;
+}
+
+/** Voorstel voor de volgende keer: verder óf zwaarder, nooit allebei, en hooguit één stap per week. */
+export function suggestCardio(activity: CardioActivity, all: CardioLog[], date: string): CardioSuggestion {
+  const logs = all.filter((l) => l.activity === activity && l.date <= date);
+  const last = logs[logs.length - 1];
+  const walk = activity === "wandelen";
+  const talk = "in een tempo waarin je nog kunt praten";
+  if (activity === "roeien") return { km: last?.km ?? null, kg: null, minutes: last?.seconds ? Math.round(last.seconds / 60) : null, reason: `Voor slecht weer: rustig roeien in de sportschool, ${talk}.` };
+  if (!last?.km) return { km: null, kg: walk ? PACK_STEPS[0] : null, minutes: 45, reason: `Begin met ongeveer 45 minuten, ${talk}.` };
+
+  const make = (km: number, kg: number | null, reason: string): CardioSuggestion => ({
+    km: Math.round(km * 10) / 10, kg, reason,
+    minutes: last.seconds ? Math.max(5, Math.round((km * last.seconds) / 60 / last.km! / 5) * 5) : null,
+  });
+  const kg = walk ? last.kg ?? 0 : null;
+  if (weekKey(last.date) === weekKey(date)) return make(last.km, kg, "Deze week al gedaan. Houd het gelijk, volgende week weer een stap.");
+  if (daysBetween(last.date, date) > CARDIO_BREAK_DAYS) return make(last.km, kg, "Dit is langer dan zes weken geleden. Herhaal eerst je vorige keer.");
+
+  // één mindere dag zet je niet terug: ga uit van je verste keer van de laatste weken met minstens dit gewicht
+  const best = Math.max(...logs.filter((l) => daysBetween(l.date, date) <= CARDIO_BREAK_DAYS && (l.kg ?? 0) >= (kg ?? 0)).map((l) => l.km ?? 0));
+  if (!walk) return best < RIDE_MAX_KM ? make(Math.min(RIDE_MAX_KM, best + 2), null, "Een stukje verder dan je verste rit.") : make(RIDE_MAX_KM, null, `Je zit op ${RIDE_MAX_KM} km. Zo houden.`);
+  if (kg! < PACK_STEPS[0]) return make(last.km, PACK_STEPS[0], `Neem ${PACK_STEPS[0]} kg mee, de afstand blijft gelijk.`);
+  if (best < WALK_MAX_KM) return make(Math.min(WALK_MAX_KM, best + 0.5), kg, "Een halve kilometer verder, zelfde rugzak.");
+  const heavier = PACK_STEPS.find((s) => s > kg!);
+  if (!heavier) return make(WALK_MAX_KM, kg, `Je zit op je doel van ${WALK_MAX_KM} km met ${fmtKg(kg)} kg. Zo houden.`);
+  if (last.km < WALK_MAX_KM) return make(WALK_MAX_KM, kg, `Eerst weer ${WALK_MAX_KM} km, daarna pas zwaarder.`);
+  return make(WALK_MAX_KM, heavier, `${WALK_MAX_KM} km gehaald: je rugzak wordt ${fmtKg(heavier - kg!)} kg zwaarder, niet verder.`);
+}
+
+/** Ga je in deze week verder én zwaarder dan je laatste wandeling van vóór deze week? */
+export function furtherAndHeavier(all: CardioLog[], now: { id?: string; date: string; km: number | null; kg: number | null }): boolean {
+  const week = weekKey(now.date);
+  const walks = all.filter((l) => l.activity === "wandelen" && l.workout.id !== now.id);
+  const before = [...walks].reverse().find((l) => l.date < week);
+  if (!before?.km) return false;
+  const same = walks.filter((l) => weekKey(l.date) === week);
+  const km = Math.max(now.km ?? 0, ...same.map((l) => l.km ?? 0));
+  const kg = Math.max(now.kg ?? 0, ...same.map((l) => l.kg ?? 0));
+  return km > before.km && kg > (before.kg ?? 0);
+}
+
+/** Wat er beter was dan alle eerdere keren. Alleen vooruitgang: een kortere of lichtere keer krijgt geen label. */
+export function cardioRecords(logs: CardioLog[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const best = new Map<CardioActivity, { km: number; kg: number }>();
+  for (const l of logs) {
+    const b = best.get(l.activity);
+    const labels: string[] = [];
+    if (b && (l.km ?? 0) > b.km) labels.push("Verste tot nu toe");
+    if (b && (l.kg ?? 0) > b.kg) labels.push("Zwaarste rugzak");
+    out.set(l.workout.id, labels);
+    best.set(l.activity, { km: Math.max(b?.km ?? 0, l.km ?? 0), kg: Math.max(b?.kg ?? 0, l.kg ?? 0) });
+  }
+  return out;
+}
+
+export const speedOf = (l: { km: number | null; seconds: number | null }) => (l.km && l.seconds ? Math.round((l.km / (l.seconds / 3600)) * 10) / 10 : null);
+/** Rest van de regel onder de afstand: "1 u 5 min · 4,2 km/u · 5 kg rugzak" */
+export function describeCardio(l: { km: number | null; seconds: number | null; kg: number | null }): string {
+  const min = l.seconds ? Math.round(l.seconds / 60) : 0;
+  const speed = speedOf(l);
+  return [
+    min && (min >= 60 ? `${Math.floor(min / 60)} u${min % 60 ? ` ${min % 60} min` : ""}` : `${min} min`),
+    speed && `${fmtKg(speed)} km/u`,
+    l.kg && `${fmtKg(l.kg)} kg rugzak`,
+  ].filter(Boolean).join(" · ");
+}

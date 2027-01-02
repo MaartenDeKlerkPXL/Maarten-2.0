@@ -224,6 +224,12 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  const signedIn = !!session;
+  // vraag het toestel deze opslag (met je inlog) niet op te ruimen
+  useEffect(() => {
+    if (signedIn) navigator.storage?.persist?.().catch(() => undefined);
+  }, [signedIn]);
+
   if (session === undefined) return <Spinner />;
   if (!session) return <Login />;
   return (

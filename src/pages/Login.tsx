@@ -47,9 +47,9 @@ export default function Login() {
           <p className="mt-2 text-sm text-muted">Elke dag een beetje beter.</p>
         </div>
         <form onSubmit={submit} className="card space-y-3 p-5">
-          <input className="input" type="email" autoComplete="email" placeholder="E-mailadres" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <input className="input" type="email" id="username" name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" placeholder="E-mailadres" value={email} onChange={(e) => setEmail(e.target.value)} required />
           <input
-            className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"}
+            className="input" type="password" id="password" name="password" autoComplete={mode === "login" ? "current-password" : "new-password"}
             placeholder="Wachtwoord" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6}
           />
           {error && <p className="rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}

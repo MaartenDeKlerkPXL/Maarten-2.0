@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BellRing, Droplets, FolderGit2, LogOut, Palette, Plus, RefreshCw, Send, Smartphone, Trash2, User } from "lucide-react";
+import { BellRing, Droplets, FolderGit2, KeyRound, LogOut, Palette, Plus, RefreshCw, Send, Smartphone, Trash2, User } from "lucide-react";
 import { useData } from "../../lib/store";
 import { supabase } from "../../lib/supabase";
 import { disablePush, enablePush, getPushState, isIos, isStandalone, sendTestPush, type PushState } from "../../lib/push";
@@ -7,6 +7,7 @@ import { hm } from "../../lib/dates";
 import { PROJECT_COLORS, parseRepoInput, prettyRepoName } from "../../lib/projects";
 import type { Settings as SettingsT } from "../../lib/types";
 import { Toggle } from "../../components/ui";
+import { PasswordSheet } from "../../components/PasswordSheet";
 import { useToast } from "../../components/Toast";
 import { SubHeader } from "./SubHeader";
 
@@ -67,6 +68,7 @@ export default function Settings() {
   const [push, setPush] = useState<PushState>("default");
   const [busy, setBusy] = useState<string | null>(null);
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState(false);
 
   useEffect(() => {
     getPushState().then(setPush);
@@ -213,12 +215,16 @@ export default function Settings() {
           <input className="input w-40 py-2" value={settings.display_name} onChange={(e) => upd({ display_name: e.target.value })} />
         </Row>
         <Row label="E-mail"><span className="text-sm text-muted">{email}</span></Row>
+        <Row label="Wachtwoord">
+          <button className="btn btn-ghost px-3 py-2 text-xs" onClick={() => setPassword(true)}><KeyRound className="size-3.5" /> Wijzigen</button>
+        </Row>
         <div className="pt-3">
           <button className="btn btn-danger w-full" onClick={() => supabase.auth.signOut()}>
             <LogOut className="size-4" /> Uitloggen
           </button>
         </div>
       </Section>
+      {password && <PasswordSheet email={email} onClose={() => setPassword(false)} />}
       <p className="pb-4 text-center text-xs text-faint">Maarten 2.0 · elke dag een beetje beter</p>
     </div>
   );

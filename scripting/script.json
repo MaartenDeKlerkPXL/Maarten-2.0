@@ -1,0 +1,16 @@
+{
+  "name": "Afvinkkaart",
+  "icon": "checkmark.circle.fill",
+  "iconImage": null,
+  "color": "#4F8CFF",
+  "version": "1.0.0",
+  "runInApp": false,
+  "description": "Maarten 2.0: taken en gewoontes van vandaag afvinken op je vergrendelscherm.",
+  "localizedNames": {},
+  "localizedDescriptions": {},
+  "author": null,
+  "contributors": [],
+  "intentInputTypes": [],
+  "remoteResource": null,
+  "entry": "index.tsx"
+}

@@ -8,6 +8,7 @@ import { PROJECT_COLORS, parseRepoInput, prettyRepoName } from "../../lib/projec
 import type { Settings as SettingsT } from "../../lib/types";
 import { Toggle } from "../../components/ui";
 import { PasswordSheet } from "../../components/PasswordSheet";
+import { TickCardSettings } from "../../components/TickCardSettings";
 import { useToast } from "../../components/Toast";
 import { SubHeader } from "./SubHeader";
 
@@ -166,6 +167,8 @@ export default function Settings() {
         </Row>
         <Row label="Verjaardagen" hint="Zoveel dagen van tevoren">{numInput("birthday_days_before", 1, 60, "dgn")}</Row>
       </Section>
+
+      <TickCardSettings />
 
       <Section icon={<Droplets className="size-3.5" />} title="Waterpeil">
         <Row label="Dagdoel">{numInput("water_goal_ml", 500, 6000, "ml")}</Row>

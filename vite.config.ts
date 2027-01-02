@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { tickCard } from "./vite-plugin-tick-card";
 
 // Op GitHub Pages draait de app onder /<repo-naam>/ (zie .github/workflows/deploy.yml)
 const base = process.env.BASE_PATH ?? "/";
@@ -11,6 +12,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    tickCard(),
     VitePWA({
       strategies: "injectManifest",
       srcDir: "src",

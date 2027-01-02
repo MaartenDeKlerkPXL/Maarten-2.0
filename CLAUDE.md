@@ -13,6 +13,7 @@ Persoonlijk dashboard (PWA) in het Nederlands: gewoontes, todo's, agenda, fitnes
 ## Uitleg per onderdeel
 
 - **Fitness** (krachttraining, warming-up, voortgang, pushups): [`docs/FITNESS.md`](docs/FITNESS.md)
+- **Afvinkkaart** (bolletjes op het vergrendelscherm via de app Scripting): [`docs/AFVINKKAART.md`](docs/AFVINKKAART.md)
 
 ## Afspraken
 
